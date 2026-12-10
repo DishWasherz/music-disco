@@ -2,30 +2,96 @@ import { supabase } from "../supabase";
 import { navigate } from "../router";
 import type { Release, Entry, Mention } from "../types";
 
-type Filter = "all" | "new" | "friends" | "dossiers";
+interface Filters {
+  when: "recent" | "backlog";
+  genre: string | null;
+  source: string | null;
+  kind: "all" | "new" | "friends" | "dossiers";
+}
 
-let currentFilter: Filter = "all";
+const STORAGE_KEY = "disco-crate-filters";
+const FOUR_WEEKS_MS = 28 * 24 * 60 * 60 * 1000;
+
+const GENRE_COLORS: Record<string, string> = {
+  "Jazz": "#1D3557",
+  "Soul & R&B": "#E63946",
+  "Hip-hop": "#6A0572",
+  "Electronic": "#00B4D8",
+  "Folk": "#606C38",
+  "Rock & Indie": "#E76F51",
+  "World": "#D4A373",
+  "Pop": "#FF8FB1",
+  "Blues": "#264653",
+  "Country": "#BC6C25",
+};
+
+function loadFilters(): Filters {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) return JSON.parse(saved);
+  } catch { /* ignore */ }
+  return { when: "recent", genre: null, source: null, kind: "all" };
+}
+
+function saveFilters(f: Filters) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(f));
+}
+
+let filters = loadFilters();
 
 export async function renderCrate(container: HTMLElement) {
   container.innerHTML = `
     <header class="screen-header crate-header">
       <h1>The Crate</h1>
     </header>
-    <div class="filter-chips">
-      <button class="chip active" data-filter="all">All</button>
-      <button class="chip" data-filter="new">New</button>
-      <button class="chip" data-filter="friends">From friends</button>
-      <button class="chip" data-filter="dossiers">Deep dives</button>
+    <div class="crate-toolbar">
+      <div class="when-toggle">
+        <button class="when-btn ${filters.when === "recent" ? "active" : ""}" data-when="recent">This month</button>
+        <button class="when-btn ${filters.when === "backlog" ? "active" : ""}" data-when="backlog">Backlog</button>
+      </div>
+      <button class="filter-toggle-btn" id="open-filters">Filters</button>
     </div>
+    <div class="filter-sheet" id="filter-sheet" hidden>
+      <div class="filter-group">
+        <h4>Type</h4>
+        <div class="filter-chips">
+          ${["all", "new", "friends", "dossiers"].map((k) => {
+            const labels: Record<string, string> = { all: "All", new: "New", friends: "From friends", dossiers: "Deep dives" };
+            return `<button class="chip ${filters.kind === k ? "active" : ""}" data-kind="${k}">${labels[k]}</button>`;
+          }).join("")}
+        </div>
+      </div>
+      <div class="filter-group" id="genre-filters"></div>
+      <div class="filter-group" id="source-filters"></div>
+    </div>
+    <div class="active-filters" id="active-filters"></div>
     <div id="crate-grid" class="crate-grid"></div>
   `;
 
-  const chips = container.querySelectorAll<HTMLButtonElement>(".chip");
-  chips.forEach((chip) => {
-    chip.addEventListener("click", () => {
-      chips.forEach((c) => c.classList.remove("active"));
-      chip.classList.add("active");
-      currentFilter = chip.dataset.filter as Filter;
+  // When toggle
+  container.querySelectorAll<HTMLButtonElement>(".when-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      container.querySelectorAll(".when-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      filters.when = btn.dataset.when as Filters["when"];
+      saveFilters(filters);
+      loadAlbums(container);
+    });
+  });
+
+  // Filter sheet toggle
+  const sheet = container.querySelector<HTMLDivElement>("#filter-sheet")!;
+  container.querySelector("#open-filters")!.addEventListener("click", () => {
+    sheet.hidden = !sheet.hidden;
+  });
+
+  // Kind chips
+  container.querySelectorAll<HTMLButtonElement>("[data-kind]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      container.querySelectorAll("[data-kind]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      filters.kind = btn.dataset.kind as Filters["kind"];
+      saveFilters(filters);
       loadAlbums(container);
     });
   });
@@ -35,15 +101,14 @@ export async function renderCrate(container: HTMLElement) {
 
 async function loadAlbums(container: HTMLElement) {
   const grid = container.querySelector<HTMLDivElement>("#crate-grid")!;
-  grid.innerHTML = '<p class="loading">Loading…</p>';
+  grid.innerHTML = '<p class="loading">Loading...</p>';
 
-  // Fetch entries with their releases
-  const statuses = currentFilter === "new" ? ["new"] : ["new", "later"];
+  const statuses = filters.kind === "new" ? ["new"] : ["new", "later"];
   const { data: entries, error } = await supabase
     .from("entries")
     .select("*, release:releases(*)")
     .in("status", statuses)
-    .limit(100);
+    .limit(500);
 
   if (error) {
     grid.innerHTML = `<p class="error">${error.message}</p>`;
@@ -52,19 +117,16 @@ async function loadAlbums(container: HTMLElement) {
 
   if (!entries?.length) {
     grid.innerHTML = '<p class="empty">No records in the crate yet.</p>';
+    renderFilterOptions(container, [], new Map());
     return;
   }
 
-  // Fetch mentions for all those releases
   const releaseIds = entries
     .map((e: any) => e.release?.id)
     .filter(Boolean) as string[];
 
   const { data: mentions } = releaseIds.length
-    ? await supabase
-        .from("mentions")
-        .select("*")
-        .in("release_id", releaseIds)
+    ? await supabase.from("mentions").select("*").in("release_id", releaseIds)
     : { data: [] };
 
   const mentionsByRelease = new Map<string, Mention[]>();
@@ -73,18 +135,47 @@ async function loadAlbums(container: HTMLElement) {
     mentionsByRelease.get(m.release_id)!.push(m);
   }
 
-  // Filter by source if needed
+  const cutoff = new Date(Date.now() - FOUR_WEEKS_MS).toISOString();
+
   let filtered = entries as Array<Entry & { release: Release }>;
 
-  if (currentFilter === "friends") {
+  // When filter: recent vs backlog based on latest mention date
+  filtered = filtered.filter((e) => {
+    const ms = mentionsByRelease.get(e.release_id) || [];
+    const latestMention = ms.reduce((latest, m) => {
+      const d = m.published_on || "";
+      return d > latest ? d : latest;
+    }, "");
+    const isRecent = latestMention >= cutoff.slice(0, 10) || e.release?.created_at >= cutoff;
+    return filters.when === "recent" ? isRecent : !isRecent;
+  });
+
+  // Kind filter
+  if (filters.kind === "friends") {
     filtered = filtered.filter((e) => {
       const ms = mentionsByRelease.get(e.release_id) || [];
       return ms.some((m) => m.source === "manual");
     });
   }
 
+  // Genre filter
+  if (filters.genre) {
+    filtered = filtered.filter((e) => e.release?.genre === filters.genre);
+  }
+
+  // Source filter
+  if (filters.source) {
+    filtered = filtered.filter((e) => {
+      const ms = mentionsByRelease.get(e.release_id) || [];
+      return ms.some((m) => m.source === filters.source);
+    });
+  }
+
+  renderFilterOptions(container, entries as Array<Entry & { release: Release }>, mentionsByRelease);
+  renderActiveFilters(container);
+
   if (!filtered.length) {
-    grid.innerHTML = '<p class="empty">No records match this filter.</p>';
+    grid.innerHTML = '<p class="empty">No records match these filters.</p>';
     return;
   }
 
@@ -98,7 +189,6 @@ async function loadAlbums(container: HTMLElement) {
     card.className = "crate-card";
     card.addEventListener("click", () => navigate(`/record/${r.id}`));
 
-    // Dedupe stickers: one per source, pick highest grade for telerama
     const seenSources = new Set<string>();
     const stickers = releaseMentions
       .filter((m) => {
@@ -121,15 +211,121 @@ async function loadAlbums(container: HTMLElement) {
       })
       .join("");
 
+    const genreTag = r.genre && GENRE_COLORS[r.genre]
+      ? `<span class="genre-tag" style="background:${GENRE_COLORS[r.genre]}">${r.genre}</span>`
+      : "";
+
     card.innerHTML = `
       <div class="card-cover">
         ${r.cover_url ? `<img src="${r.cover_url}" alt="" loading="lazy" />` : '<div class="no-cover"></div>'}
         <div class="stickers">${stickers}</div>
       </div>
+      ${genreTag}
       <p class="card-artist">${r.artist}</p>
       <p class="card-title">${r.title}</p>
     `;
 
     grid.appendChild(card);
   }
+}
+
+function renderFilterOptions(
+  container: HTMLElement,
+  entries: Array<Entry & { release: Release }>,
+  mentionsByRelease: Map<string, Mention[]>,
+) {
+  const genres = new Set<string>();
+  const sources = new Set<string>();
+
+  for (const e of entries) {
+    if (e.release?.genre) genres.add(e.release.genre);
+    const ms = mentionsByRelease.get(e.release_id) || [];
+    for (const m of ms) sources.add(m.source);
+  }
+
+  const genreDiv = container.querySelector<HTMLDivElement>("#genre-filters")!;
+  if (genres.size) {
+    const sortedGenres = [...genres].sort();
+    genreDiv.innerHTML = `
+      <h4>Genre</h4>
+      <div class="filter-chips">
+        <button class="chip ${!filters.genre ? "active" : ""}" data-genre="">All</button>
+        ${sortedGenres.map((g) =>
+          `<button class="chip ${filters.genre === g ? "active" : ""}" data-genre="${g}">${g}</button>`
+        ).join("")}
+      </div>
+    `;
+    genreDiv.querySelectorAll<HTMLButtonElement>("[data-genre]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        genreDiv.querySelectorAll("[data-genre]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        filters.genre = btn.dataset.genre || null;
+        saveFilters(filters);
+        loadAlbums(container);
+      });
+    });
+  } else {
+    genreDiv.innerHTML = "";
+  }
+
+  const sourceDiv = container.querySelector<HTMLDivElement>("#source-filters")!;
+  if (sources.size > 1) {
+    const sourceLabels: Record<string, string> = {
+      qobuz: "Qobuz", telerama: "Telerama", manual: "Friends",
+      bandcamp: "Bandcamp", rough_trade: "Rough Trade",
+      aquarium_drunkard: "Aquarium Drunkard", hearing_things: "Hearing Things",
+      tiny_desk: "Tiny Desk", gilles_peterson: "Gilles Peterson",
+      pam: "PAM", tsfjazz: "TSFJazz", nova: "Nova Tunes",
+      year_end: "Year-end 2026",
+    };
+    const sortedSources = [...sources].sort();
+    sourceDiv.innerHTML = `
+      <h4>Source</h4>
+      <div class="filter-chips">
+        <button class="chip ${!filters.source ? "active" : ""}" data-source="">All</button>
+        ${sortedSources.map((s) =>
+          `<button class="chip ${filters.source === s ? "active" : ""}" data-source="${s}">${sourceLabels[s] || s}</button>`
+        ).join("")}
+      </div>
+    `;
+    sourceDiv.querySelectorAll<HTMLButtonElement>("[data-source]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        sourceDiv.querySelectorAll("[data-source]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        filters.source = btn.dataset.source || null;
+        saveFilters(filters);
+        loadAlbums(container);
+      });
+    });
+  } else {
+    sourceDiv.innerHTML = "";
+  }
+}
+
+function renderActiveFilters(container: HTMLElement) {
+  const div = container.querySelector<HTMLDivElement>("#active-filters")!;
+  const tags: string[] = [];
+  if (filters.genre) tags.push(filters.genre);
+  if (filters.source) {
+    const labels: Record<string, string> = { qobuz: "Qobuz", telerama: "Telerama", manual: "Friends" };
+    tags.push(labels[filters.source] || filters.source);
+  }
+  if (filters.kind !== "all") {
+    const labels: Record<string, string> = { new: "New", friends: "From friends", dossiers: "Deep dives" };
+    tags.push(labels[filters.kind]);
+  }
+  if (!tags.length) {
+    div.innerHTML = "";
+    return;
+  }
+  div.innerHTML = tags.map((t) =>
+    `<span class="active-filter-tag">${t}</span>`
+  ).join("") + `<button class="clear-filters-btn">Clear</button>`;
+  div.querySelector(".clear-filters-btn")!.addEventListener("click", () => {
+    filters.genre = null;
+    filters.source = null;
+    filters.kind = "all";
+    saveFilters(filters);
+    loadAlbums(container);
+  });
 }

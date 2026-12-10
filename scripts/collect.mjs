@@ -53,6 +53,16 @@ function slugToWords(slug) {
   return slug.replace(/-/g, " ").replace(/\s+/g, " ").trim();
 }
 
+const TELERAMA_GENRE_MAP = {
+  folk: "Folk", jazz: "Jazz", monde: "World", pop: "Pop",
+  "r-n-b": "Soul & R&B", rock: "Rock & Indie", soul: "Soul & R&B",
+  blues: "Blues", country: "Country",
+};
+
+function mapTeleramaGenre(slug) {
+  return TELERAMA_GENRE_MAP[slug] || null;
+}
+
 // --------------- Qobuz ---------------
 
 const QOBUZ_URL_TYPES = [
@@ -395,7 +405,7 @@ async function main() {
       artist: album.artist,
       title: album.title,
       coverUrl: deezer?.cover_xl || deezer?.cover_big,
-      genre: album.genre,
+      genre: mapTeleramaGenre(album.genre),
       deezerAlbumId: deezer?.id,
     });
     if (!release) continue;

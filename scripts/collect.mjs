@@ -1,6 +1,7 @@
 /**
- * Weekly collector — fetches albums from Qobuz and Télérama,
+ * Weekly collector — fetches albums from multiple sources,
  * matches on Deezer, summarizes with OpenAI, and inserts into Supabase.
+ * Only runs sources that are enabled in the `sources` table.
  *
  * Run: node scripts/collect.mjs
  * Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, OPENAI_API_KEY (optional)
@@ -22,7 +23,11 @@ if (!OPENAI_API_KEY) {
   console.warn("OPENAI_API_KEY not set — summaries will be skipped");
 }
 
-const TELERAMA_GENRES = ["folk", "jazz", "monde", "pop", "r-n-b", "rock", "soul", "blues", "country"];
+// Updated genre lists: now include rap and electro
+const TELERAMA_GENRES = [
+  "folk", "jazz", "monde", "pop", "r-n-b", "rock", "soul", "blues", "country",
+  "rap", "electro",
+];
 const TELERAMA_GRADES = ["4t", "3t"];
 
 // --------------- helpers ---------------
@@ -33,6 +38,14 @@ async function fetchHTML(url) {
   });
   if (!res.ok) throw new Error(`${res.status} fetching ${url}`);
   return parse(await res.text());
+}
+
+async function fetchText(url) {
+  const res = await fetch(url, {
+    headers: { "User-Agent": "music-disco-collector/1.0" },
+  });
+  if (!res.ok) throw new Error(`${res.status} fetching ${url}`);
+  return res.text();
 }
 
 async function fetchJSON(url) {
@@ -62,10 +75,38 @@ const TELERAMA_GENRE_MAP = {
   folk: "Folk", jazz: "Jazz", monde: "World", pop: "Pop",
   "r-n-b": "Soul & R&B", rock: "Rock & Indie", soul: "Soul & R&B",
   blues: "Blues", country: "Country",
+  rap: "Hip-hop", electro: "Electronic",
 };
 
 function mapTeleramaGenre(slug) {
   return TELERAMA_GENRE_MAP[slug] || null;
+}
+
+// --------------- source checking ---------------
+
+let enabledSources = new Set();
+
+async function loadEnabledSources() {
+  const { data, error } = await supabase.from("sources").select("id, enabled");
+  if (error) {
+    console.error("Failed to load sources:", error.message);
+    return;
+  }
+  for (const row of data || []) {
+    if (row.enabled) enabledSources.add(row.id);
+  }
+  console.log(`Enabled sources: ${[...enabledSources].join(", ") || "(none)"}\n`);
+}
+
+function isEnabled(...sourceIds) {
+  return sourceIds.some((id) => enabledSources.has(id));
+}
+
+async function markSourceChecked(sourceId, error = null) {
+  await supabase.from("sources").update({
+    last_checked_at: new Date().toISOString(),
+    last_error: error,
+  }).eq("id", sourceId);
 }
 
 // --------------- OpenAI summaries ---------------
@@ -168,7 +209,6 @@ async function scrapeQobuzEditorPicks() {
       ? href
       : `https://www.qobuz.com${href}`;
 
-    // Extract date from URL: /magazine/story/YYYY/MM/DD/slug/
     const dateMatch = href.match(/\/(\d{4})\/(\d{2})\/(\d{2})\//);
     const dateStr = dateMatch
       ? `${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}`
@@ -200,7 +240,6 @@ async function scrapeQobuzArticleAlbums(article) {
     const href = link.getAttribute("href");
     if (!href) continue;
 
-    // Extract the unique album part: /fr-fr/album/{slug}/{id}
     const albumMatch = href.match(/\/fr-fr\/album\/([^/]+)\/([^/]+)/);
     if (!albumMatch) continue;
 
@@ -269,17 +308,85 @@ async function scrapeQobuzGrandsAngles() {
   return dossiers;
 }
 
+// --------------- Qobuz Interviews ---------------
+
+async function scrapeQobuzInterviews() {
+  console.log("Fetching Qobuz Interviews...");
+  const doc = await fetchHTML(
+    "https://www.qobuz.com/fr-fr/magazine/section/interviews"
+  );
+  const links = doc.querySelectorAll("a[href*='/magazine/story/']");
+  const seen = new Set();
+  const interviews = [];
+
+  for (const link of links) {
+    const href = link.getAttribute("href");
+    if (!href || seen.has(href)) continue;
+    seen.add(href);
+
+    const fullUrl = href.startsWith("http")
+      ? href
+      : `https://www.qobuz.com${href}`;
+
+    const linkText = link.text?.trim() || "";
+    const dateMatch = href.match(/\/(\d{4})\/(\d{2})\/(\d{2})\//);
+    const dateStr = dateMatch
+      ? `${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}`
+      : null;
+
+    interviews.push({ url: fullUrl, title: linkText, date: dateStr });
+  }
+
+  console.log(`  Found ${interviews.length} interviews`);
+
+  const albums = [];
+  for (const interview of interviews.slice(0, 10)) {
+    await sleep(500);
+    try {
+      const doc = await fetchHTML(interview.url);
+      const albumLinks = doc.querySelectorAll("a[href*='/fr-fr/album/']");
+      for (const aLink of albumLinks) {
+        const aHref = aLink.getAttribute("href");
+        if (!aHref) continue;
+        const aMatch = aHref.match(/\/fr-fr\/album\/([^/]+)\/([^/]+)/);
+        if (!aMatch) continue;
+
+        const albumSlug = aMatch[1];
+        const albumUrl = aHref.startsWith("http") ? aHref : `https://www.qobuz.com${aHref}`;
+        const albumTitle = aLink.text?.trim() || slugToWords(albumSlug);
+
+        albums.push({
+          albumTitle,
+          qobuzUrl: albumUrl,
+          slug: albumSlug,
+          source: "qobuz_interview",
+          kind: "Interview",
+          articleUrl: interview.url,
+          date: interview.date,
+        });
+        break; // first album link = the artist's latest
+      }
+    } catch (e) {
+      console.warn(`  Skipped interview: ${e.message}`);
+    }
+  }
+
+  console.log(`  Found ${albums.length} albums from interviews`);
+  return albums;
+}
+
 // --------------- Télérama ---------------
 
 async function scrapeTeleramaGenreGrade(genre, grade) {
   const url = `https://www.telerama.fr/liste/albums/${grade}/${genre}/`;
-  console.log(`  Fetching ${url}`);
   await sleep(300);
 
   let doc;
   try {
     doc = await fetchHTML(url);
   } catch (e) {
+    // 404 means this genre page doesn't exist (e.g. rap, electro) — silently skip
+    if (e.message.startsWith("404")) return [];
     console.warn(`  Skipped ${url}: ${e.message}`);
     return [];
   }
@@ -341,11 +448,400 @@ async function scrapeTelerama() {
   return deduped;
 }
 
+// --------------- Bandcamp Daily ---------------
+
+const BANDCAMP_COLUMNS = [
+  { slug: "best-jazz", sourceId: "bandcamp_jazz", label: "Best Jazz" },
+  { slug: "best-soul", sourceId: "bandcamp_soul", label: "Best Soul" },
+  { slug: "best-folk", sourceId: "bandcamp_folk", label: "Best Folk" },
+  { slug: "best-reissues", sourceId: "bandcamp_reissues", label: "Best Reissues" },
+  { slug: "best-beat-tapes", sourceId: "bandcamp_beats", label: "Best Beat Tapes" },
+  { slug: "best-hip-hop", sourceId: "bandcamp_hiphop", label: "Best Hip-Hop" },
+];
+
+async function scrapeBandcampColumn(slug, label) {
+  const url = `https://daily.bandcamp.com/${slug}`;
+  console.log(`  Fetching ${url}`);
+  await sleep(500);
+
+  let doc;
+  try {
+    doc = await fetchHTML(url);
+  } catch (e) {
+    console.warn(`  Skipped Bandcamp ${slug}: ${e.message}`);
+    return [];
+  }
+
+  const articles = doc.querySelectorAll("article.list-article, .article-info, .bcweekly-info");
+  const albums = [];
+
+  // Try multiple selectors — Bandcamp Daily layout varies
+  const listItems = doc.querySelectorAll(".list-article");
+  for (const item of listItems) {
+    const titleEl = item.querySelector(".title a, h2 a, .list-article-title a");
+    const artistEl = item.querySelector(".artist-override, .artist span");
+    const albumEl = item.querySelector(".album-override, .album span");
+
+    const articleHref = titleEl?.getAttribute("href") || "";
+    const articleUrl = articleHref.startsWith("http")
+      ? articleHref
+      : articleHref
+        ? `https://daily.bandcamp.com${articleHref}`
+        : "";
+
+    // The list items often have artist - album in the title or separate elements
+    let artist = artistEl?.text?.trim() || "";
+    let title = albumEl?.text?.trim() || titleEl?.text?.trim() || "";
+
+    if (!artist && title.includes(" - ")) {
+      const parts = title.split(" - ");
+      artist = parts[0].trim();
+      title = parts.slice(1).join(" - ").trim();
+    }
+
+    if (!artist || !title) continue;
+
+    albums.push({
+      artist,
+      title,
+      source: "bandcamp",
+      kind: label,
+      articleUrl,
+    });
+  }
+
+  // Fallback: try to extract from article links if list-article didn't work
+  if (!albums.length) {
+    const allLinks = doc.querySelectorAll("a[href*='/album/']");
+    const seen = new Set();
+    for (const link of allLinks) {
+      const href = link.getAttribute("href") || "";
+      if (seen.has(href) || !href.includes("bandcamp.com")) continue;
+      seen.add(href);
+
+      const text = link.text?.trim();
+      if (!text || text.length < 3) continue;
+
+      albums.push({
+        artist: "",
+        title: text,
+        source: "bandcamp",
+        kind: label,
+        articleUrl: url,
+      });
+    }
+  }
+
+  console.log(`  Found ${albums.length} albums in ${label}`);
+  return albums;
+}
+
+// --------------- Rough Trade ---------------
+
+async function scrapeRoughTrade() {
+  console.log("Fetching Rough Trade Album of the Month...");
+  const url = "https://blog.roughtrade.com/tag/album-of-the-month";
+  await sleep(500);
+
+  let doc;
+  try {
+    doc = await fetchHTML(url);
+  } catch (e) {
+    console.warn(`  Skipped Rough Trade: ${e.message}`);
+    return [];
+  }
+
+  const albums = [];
+  const posts = doc.querySelectorAll("article, .post, .blog-post");
+
+  for (const post of posts.slice(0, 5)) {
+    const titleEl = post.querySelector("h2 a, h3 a, .post-title a, .entry-title a");
+    const text = titleEl?.text?.trim() || "";
+    const href = titleEl?.getAttribute("href") || "";
+
+    const articleUrl = href.startsWith("http") ? href : href ? `https://blog.roughtrade.com${href}` : "";
+
+    // Rough Trade titles are often "Artist - Album" or "Artist: Album"
+    let artist = "";
+    let title = text;
+    if (text.includes(" - ")) {
+      const parts = text.split(" - ");
+      artist = parts[0].trim();
+      title = parts.slice(1).join(" - ").trim();
+    } else if (text.includes(": ")) {
+      const parts = text.split(": ");
+      artist = parts[0].trim();
+      title = parts.slice(1).join(": ").trim();
+    }
+
+    if (!title) continue;
+
+    albums.push({
+      artist,
+      title,
+      source: "rough_trade",
+      kind: "Album of the Month",
+      articleUrl,
+    });
+  }
+
+  console.log(`  Found ${albums.length} Rough Trade albums`);
+  return albums;
+}
+
+// --------------- Aquarium Drunkard ---------------
+
+async function scrapeAquariumDrunkard() {
+  console.log("Fetching Aquarium Drunkard...");
+  const url = "https://aquariumdrunkard.com";
+  await sleep(500);
+
+  let doc;
+  try {
+    doc = await fetchHTML(url);
+  } catch (e) {
+    console.warn(`  Skipped Aquarium Drunkard: ${e.message}`);
+    return [];
+  }
+
+  const albums = [];
+  const posts = doc.querySelectorAll("article, .post");
+
+  for (const post of posts.slice(0, 20)) {
+    // Skip membership-walled posts
+    const classes = post.getAttribute("class") || "";
+    if (classes.includes("members-only") || classes.includes("premium")) continue;
+
+    const titleEl = post.querySelector("h2 a, h3 a, .entry-title a");
+    const text = titleEl?.text?.trim() || "";
+    const href = titleEl?.getAttribute("href") || "";
+
+    if (!text) continue;
+
+    // Skip non-review posts (interviews, playlists, etc.)
+    const lowerText = text.toLowerCase();
+    if (lowerText.includes("playlist") || lowerText.includes("interview") || lowerText.includes("podcast")) continue;
+
+    const articleUrl = href.startsWith("http") ? href : href ? `https://aquariumdrunkard.com${href}` : "";
+
+    // Try to extract artist - album from title
+    let artist = "";
+    let title = text;
+    // Common patterns: "Artist :: Album", "Artist - Album", "Artist: Album"
+    for (const sep of [" :: ", " — ", " – ", " - ", ": "]) {
+      if (text.includes(sep)) {
+        const parts = text.split(sep);
+        artist = parts[0].trim();
+        title = parts.slice(1).join(sep).trim();
+        break;
+      }
+    }
+
+    albums.push({
+      artist,
+      title,
+      source: "aquarium_drunkard",
+      kind: "Review",
+      articleUrl,
+    });
+  }
+
+  console.log(`  Found ${albums.length} Aquarium Drunkard posts`);
+  return albums;
+}
+
+// --------------- Hearing Things ---------------
+
+async function scrapeHearingThings() {
+  console.log("Fetching Hearing Things - Five Albums...");
+  const url = "https://hearingthings.co/tag/five-albums";
+  await sleep(500);
+
+  let doc;
+  try {
+    doc = await fetchHTML(url);
+  } catch (e) {
+    console.warn(`  Skipped Hearing Things: ${e.message}`);
+    return [];
+  }
+
+  const albums = [];
+  const posts = doc.querySelectorAll("article, .post, .post-card");
+
+  for (const post of posts.slice(0, 5)) {
+    const titleEl = post.querySelector("h2 a, h3 a, .post-title a, .entry-title a, .post-card-title a");
+    const text = titleEl?.text?.trim() || "";
+    const href = titleEl?.getAttribute("href") || "";
+
+    if (!text) continue;
+
+    const articleUrl = href.startsWith("http") ? href : href ? `https://hearingthings.co${href}` : "";
+
+    // These are "five albums" columns — the post title usually names the theme
+    albums.push({
+      artist: "",
+      title: text,
+      source: "hearing_things",
+      kind: "Five Albums",
+      articleUrl,
+    });
+  }
+
+  console.log(`  Found ${albums.length} Hearing Things posts`);
+  return albums;
+}
+
+// --------------- Tiny Desk ---------------
+
+async function scrapeTinyDesk() {
+  console.log("Fetching Tiny Desk concerts...");
+  const feedUrl = "https://feeds.npr.org/510306/podcast.xml";
+  await sleep(500);
+
+  let xml;
+  try {
+    xml = await fetchText(feedUrl);
+  } catch (e) {
+    console.warn(`  Skipped Tiny Desk: ${e.message}`);
+    return [];
+  }
+
+  const doc = parse(xml);
+  const items = doc.querySelectorAll("item");
+  const concerts = [];
+
+  for (const item of items.slice(0, 10)) {
+    const titleText = item.querySelector("title")?.text?.trim() || "";
+    const link = item.querySelector("link")?.text?.trim() || "";
+    const pubDate = item.querySelector("pubDate")?.text?.trim() || "";
+
+    // Title format: "Artist: Tiny Desk Concert" or "Artist: Tiny Desk (Home) Concert"
+    let artist = titleText;
+    for (const suffix of [": Tiny Desk Concert", ": Tiny Desk (Home) Concert", ": Tiny Desk"]) {
+      if (artist.includes(suffix)) {
+        artist = artist.split(suffix)[0].trim();
+        break;
+      }
+    }
+
+    if (!artist || artist === titleText) {
+      // Couldn't parse artist, use full title
+      artist = titleText.replace(/:\s*Tiny Desk.*$/i, "").trim();
+    }
+
+    if (!artist) continue;
+
+    concerts.push({
+      artist,
+      title: `${artist} (Tiny Desk)`,
+      source: "tiny_desk",
+      kind: "Tiny Desk Concert",
+      articleUrl: link,
+      date: pubDate ? new Date(pubDate).toISOString().slice(0, 10) : null,
+    });
+  }
+
+  console.log(`  Found ${concerts.length} Tiny Desk concerts`);
+  return concerts;
+}
+
+// --------------- TSF Jazz ---------------
+
+async function scrapeTSFJazz() {
+  console.log("Fetching TSF Jazz album souvenir...");
+  const url = "https://www.tsfjazz.com";
+  await sleep(500);
+
+  let doc;
+  try {
+    doc = await fetchHTML(url);
+  } catch (e) {
+    console.warn(`  Skipped TSF Jazz: ${e.message}`);
+    return [];
+  }
+
+  // Look for links mentioning "album souvenir" or "jazzlive"
+  const albums = [];
+  const allLinks = doc.querySelectorAll("a");
+
+  for (const link of allLinks) {
+    const href = link.getAttribute("href") || "";
+    const text = link.text?.trim() || "";
+    const lowerText = text.toLowerCase();
+    const lowerHref = href.toLowerCase();
+
+    if (!lowerText.includes("album souvenir") && !lowerHref.includes("album-souvenir") &&
+        !lowerText.includes("jazzlive") && !lowerHref.includes("jazzlive")) continue;
+
+    const fullUrl = href.startsWith("http") ? href : `https://www.tsfjazz.com${href}`;
+
+    // Try to scrape the linked page for the album
+    await sleep(500);
+    try {
+      const page = await fetchHTML(fullUrl);
+      const pageTitle = page.querySelector("h1, h2")?.text?.trim() || text;
+
+      let artist = "";
+      let title = pageTitle;
+      for (const sep of [" - ", " – ", " — ", ": "]) {
+        if (pageTitle.includes(sep)) {
+          const parts = pageTitle.split(sep);
+          artist = parts[0].trim();
+          title = parts.slice(1).join(sep).trim();
+          break;
+        }
+      }
+
+      if (title) {
+        albums.push({
+          artist,
+          title,
+          source: "tsfjazz",
+          kind: "Deep cut",
+          articleUrl: fullUrl,
+        });
+      }
+    } catch {
+      // If page scrape fails, use the link text
+      albums.push({
+        artist: "",
+        title: text,
+        source: "tsfjazz",
+        kind: "Deep cut",
+        articleUrl: fullUrl,
+      });
+    }
+    break; // Usually one per week
+  }
+
+  console.log(`  Found ${albums.length} TSF Jazz albums`);
+  return albums;
+}
+
+// --------------- Stubs for future sources ---------------
+
+async function scrapeGillesPeterson() {
+  console.log("  TODO: Gilles Peterson collector not yet implemented");
+  return [];
+}
+
+async function scrapePAM() {
+  console.log("  TODO: Pan African Music collector not yet implemented");
+  return [];
+}
+
+async function scrapeNovaTunes() {
+  console.log("  TODO: Nova Tunes collector not yet implemented");
+  return [];
+}
+
 // --------------- Deezer ---------------
 
 async function searchDeezer(artist, title) {
   await sleep(200);
-  const q = `artist:"${artist}" album:"${title}"`;
+  const q = artist
+    ? `artist:"${artist}" album:"${title}"`
+    : `album:"${title}"`;
   const url = `https://api.deezer.com/search/album?q=${encodeURIComponent(q)}&limit=5`;
 
   let data;
@@ -357,17 +853,42 @@ async function searchDeezer(artist, title) {
 
   if (!data.data?.length) return null;
 
+  if (!artist) return data.data[0];
+
   const normArtist = normalize(artist);
   const best =
     data.data.find((d) => normalize(d.artist?.name || "") === normArtist) ||
     data.data[0];
 
   if (normalize(best.artist?.name || "") !== normArtist) {
-    console.log(`    Deezer mismatch: "${best.artist?.name}" vs "${artist}"`);
     return null;
   }
 
   return best;
+}
+
+async function searchDeezerArtistTopAlbum(artist) {
+  await sleep(200);
+  const url = `https://api.deezer.com/search/artist?q=${encodeURIComponent(artist)}&limit=3`;
+  let data;
+  try {
+    data = await fetchJSON(url);
+  } catch {
+    return null;
+  }
+  if (!data.data?.length) return null;
+
+  const normArtist = normalize(artist);
+  const match = data.data.find((a) => normalize(a.name || "") === normArtist) || data.data[0];
+  if (!match) return null;
+
+  await sleep(200);
+  try {
+    const albumsData = await fetchJSON(`https://api.deezer.com/artist/${match.id}/albums?limit=5`);
+    return albumsData.data?.[0] || null;
+  } catch {
+    return null;
+  }
 }
 
 async function getDeezerTracks(albumId) {
@@ -439,7 +960,6 @@ async function insertTracksFromDeezer(releaseId, deezerAlbumId, citedTrackNames 
   const tracks = await getDeezerTracks(deezerAlbumId);
   const normalizedCited = citedTrackNames.map((n) => normalize(n));
 
-  // Pick: first track + any cited tracks, up to 3 total
   const selected = new Map();
   if (tracks[0]) selected.set(tracks[0].id, { ...tracks[0], is_first: true });
   for (const t of tracks) {
@@ -448,7 +968,6 @@ async function insertTracksFromDeezer(releaseId, deezerAlbumId, citedTrackNames 
       if (!selected.has(t.id)) selected.set(t.id, { ...t, is_first: false });
     }
   }
-  // Fill up to 3 if fewer cited tracks found
   if (selected.size < 3) {
     for (const t of tracks.slice(0, 3)) {
       if (selected.size >= 3) break;
@@ -491,168 +1010,444 @@ async function markCitedTracks(releaseId, citedTrackNames) {
   }
 }
 
+// --------------- generic album processor ---------------
+
+async function processAlbum({ artist, title, source, kind, grade, articleUrl, qobuzUrl, genre, noGenreFilter }) {
+  if (!artist && !title) return { status: "skip" };
+
+  const deezer = artist ? await searchDeezer(artist, title) : null;
+  const resolvedArtist = artist || deezer?.artist?.name || "";
+  const resolvedTitle = title || deezer?.title || "";
+
+  if (!resolvedArtist) return { status: "skip" };
+
+  const existing = await findExistingRelease(deezer, resolvedArtist, resolvedTitle);
+  if (existing) {
+    await insertMention(existing.id, { source, kind, grade, url: articleUrl });
+    return { status: "existing" };
+  }
+
+  const release = await insertRelease({
+    artist: resolvedArtist,
+    title: resolvedTitle,
+    coverUrl: deezer?.cover_xl || deezer?.cover_big,
+    genre: genre || null,
+    deezerAlbumId: deezer?.id,
+    qobuzUrl: qobuzUrl || null,
+  });
+  if (!release) return { status: "error" };
+
+  await insertMention(release.id, { source, kind, grade, url: articleUrl });
+
+  if (deezer) await insertTracksFromDeezer(release.id, deezer.id);
+
+  await supabase.from("entries").insert({
+    release_id: release.id,
+    status: "new",
+  });
+
+  console.log(`    Inserted: ${resolvedArtist} - ${resolvedTitle}`);
+  return { status: "inserted" };
+}
+
+// For sources like Tiny Desk where we need the artist's latest album
+async function processArtistLatestAlbum({ artist, source, kind, articleUrl }) {
+  if (!artist) return { status: "skip" };
+
+  const deezerAlbum = await searchDeezerArtistTopAlbum(artist);
+  if (!deezerAlbum) {
+    // Create a stub release with just the artist name
+    return processAlbum({ artist, title: `${artist} (latest)`, source, kind, articleUrl, noGenreFilter: true });
+  }
+
+  return processAlbum({
+    artist: deezerAlbum.artist?.name || artist,
+    title: deezerAlbum.title,
+    source,
+    kind,
+    articleUrl,
+    noGenreFilter: true,
+  });
+}
+
 // --------------- main ---------------
 
 async function main() {
   console.log("=== Weekly collector ===\n");
-  let inserted = 0;
-  let skipped = 0;
 
-  // ---- Télérama (reliable artist+title) ----
-  const teleramaAlbums = await scrapeTelerama();
+  await loadEnabledSources();
 
-  for (const album of teleramaAlbums) {
-    const deezer = await searchDeezer(album.artist, album.title);
-    const existing = await findExistingRelease(deezer, album.artist, album.title);
+  let totalInserted = 0;
+  let totalSkipped = 0;
 
-    // Get summary for both new and existing albums
-    let summaryResult = null;
-    if (OPENAI_API_KEY && album.articleUrl) {
-      const articleText = await scrapeTeleramaArticleText(album.articleUrl);
-      if (articleText) {
-        summaryResult = await summarizeWithOpenAI(articleText, album.artist, album.title);
-      }
-    }
+  // ---- Télérama ----
+  if (isEnabled("telerama")) {
+    console.log("\n--- Télérama ---");
+    try {
+      const teleramaAlbums = await scrapeTelerama();
 
-    if (existing) {
-      await insertMention(existing.id, {
-        source: "telerama",
-        kind: album.kind,
-        grade: album.grade,
-        url: album.articleUrl,
-        summary: summaryResult?.summary,
-      });
-      if (summaryResult?.tracks?.length) {
-        await markCitedTracks(existing.id, summaryResult.tracks);
-      }
-      skipped++;
-      continue;
-    }
+      for (const album of teleramaAlbums) {
+        const deezer = await searchDeezer(album.artist, album.title);
+        const existing = await findExistingRelease(deezer, album.artist, album.title);
 
-    const release = await insertRelease({
-      artist: album.artist,
-      title: album.title,
-      coverUrl: deezer?.cover_xl || deezer?.cover_big,
-      genre: mapTeleramaGenre(album.genre),
-      deezerAlbumId: deezer?.id,
-    });
-    if (!release) continue;
+        let summaryResult = null;
+        if (OPENAI_API_KEY && album.articleUrl) {
+          const articleText = await scrapeTeleramaArticleText(album.articleUrl);
+          if (articleText) {
+            summaryResult = await summarizeWithOpenAI(articleText, album.artist, album.title);
+          }
+        }
 
-    await insertMention(release.id, {
-      source: "telerama",
-      kind: album.kind,
-      grade: album.grade,
-      url: album.articleUrl,
-      summary: summaryResult?.summary,
-    });
-
-    if (deezer) {
-      await insertTracksFromDeezer(release.id, deezer.id, summaryResult?.tracks);
-    }
-
-    await supabase.from("entries").insert({
-      release_id: release.id,
-      status: "new",
-    });
-
-    inserted++;
-    console.log(`  Inserted: ${album.artist} - ${album.title}`);
-  }
-
-  console.log(`\nTélérama done: ${inserted} inserted, ${skipped} skipped\n`);
-
-  // ---- Qobuz editor picks ----
-  const qobuzArticles = await scrapeQobuzEditorPicks();
-
-  for (const article of qobuzArticles.slice(0, 15)) {
-    const albumRefs = await scrapeQobuzArticleAlbums(article);
-
-    for (const ref of albumRefs) {
-      try {
-        const searchTerms = slugToWords(ref.slug);
-        const deezer = await searchDeezer(
-          searchTerms.split(" ").slice(-2).join(" "),
-          searchTerms.split(" ").slice(0, -2).join(" ")
-        );
-
-        const deezerAlt =
-          !deezer && ref.albumTitle && ref.albumTitle !== searchTerms
-            ? await searchDeezer("", ref.albumTitle)
-            : null;
-
-        const d = deezer || deezerAlt;
-        const artist = d?.artist?.name || "";
-        const title = d?.title || ref.albumTitle;
-
-        if (!artist && !title) continue;
-
-        const existing = await findExistingRelease(d, artist, title);
         if (existing) {
           await insertMention(existing.id, {
-            source: "qobuz",
-            kind: ref.kind,
-            url: ref.articleUrl,
+            source: "telerama",
+            kind: album.kind,
+            grade: album.grade,
+            url: album.articleUrl,
+            summary: summaryResult?.summary,
           });
-          skipped++;
+          if (summaryResult?.tracks?.length) {
+            await markCitedTracks(existing.id, summaryResult.tracks);
+          }
+          totalSkipped++;
           continue;
         }
 
-        if (!artist) continue;
-
         const release = await insertRelease({
-          artist,
-          title,
-          coverUrl: d?.cover_xl || d?.cover_big,
-          deezerAlbumId: d?.id,
-          qobuzUrl: ref.qobuzUrl,
+          artist: album.artist,
+          title: album.title,
+          coverUrl: deezer?.cover_xl || deezer?.cover_big,
+          genre: mapTeleramaGenre(album.genre),
+          deezerAlbumId: deezer?.id,
         });
         if (!release) continue;
 
         await insertMention(release.id, {
-          source: "qobuz",
-          kind: ref.kind,
-          url: ref.articleUrl,
+          source: "telerama",
+          kind: album.kind,
+          grade: album.grade,
+          url: album.articleUrl,
+          summary: summaryResult?.summary,
         });
 
-        if (d) await insertTracksFromDeezer(release.id, d.id);
+        if (deezer) {
+          await insertTracksFromDeezer(release.id, deezer.id, summaryResult?.tracks);
+        }
 
         await supabase.from("entries").insert({
           release_id: release.id,
           status: "new",
         });
 
-        inserted++;
-        console.log(`  Inserted: ${artist} - ${title}`);
-      } catch (e) {
-        console.warn(`  Skipped album: ${e.message}`);
+        totalInserted++;
+        console.log(`  Inserted: ${album.artist} - ${album.title}`);
+      }
+
+      await markSourceChecked("telerama");
+    } catch (e) {
+      console.error(`  Télérama error: ${e.message}`);
+      await markSourceChecked("telerama", e.message);
+    }
+  }
+
+  // ---- Qobuz editor picks ----
+  if (isEnabled("qobuz_semaine", "qobuz_qobuzissime", "qobuz_chronique", "qobuz_roundup")) {
+    console.log("\n--- Qobuz Editor Picks ---");
+    try {
+      const qobuzArticles = await scrapeQobuzEditorPicks();
+
+      for (const article of qobuzArticles.slice(0, 15)) {
+        const albumRefs = await scrapeQobuzArticleAlbums(article);
+
+        for (const ref of albumRefs) {
+          try {
+            const searchTerms = slugToWords(ref.slug);
+            const deezer = await searchDeezer(
+              searchTerms.split(" ").slice(-2).join(" "),
+              searchTerms.split(" ").slice(0, -2).join(" ")
+            );
+
+            const deezerAlt =
+              !deezer && ref.albumTitle && ref.albumTitle !== searchTerms
+                ? await searchDeezer("", ref.albumTitle)
+                : null;
+
+            const d = deezer || deezerAlt;
+            const artist = d?.artist?.name || "";
+            const title = d?.title || ref.albumTitle;
+
+            if (!artist && !title) continue;
+
+            const existing = await findExistingRelease(d, artist, title);
+            if (existing) {
+              await insertMention(existing.id, {
+                source: "qobuz",
+                kind: ref.kind,
+                url: ref.articleUrl,
+              });
+              totalSkipped++;
+              continue;
+            }
+
+            if (!artist) continue;
+
+            const release = await insertRelease({
+              artist,
+              title,
+              coverUrl: d?.cover_xl || d?.cover_big,
+              deezerAlbumId: d?.id,
+              qobuzUrl: ref.qobuzUrl,
+            });
+            if (!release) continue;
+
+            await insertMention(release.id, {
+              source: "qobuz",
+              kind: ref.kind,
+              url: ref.articleUrl,
+            });
+
+            if (d) await insertTracksFromDeezer(release.id, d.id);
+
+            await supabase.from("entries").insert({
+              release_id: release.id,
+              status: "new",
+            });
+
+            totalInserted++;
+            console.log(`  Inserted: ${artist} - ${title}`);
+          } catch (e) {
+            console.warn(`  Skipped album: ${e.message}`);
+          }
+        }
+      }
+
+      for (const sid of ["qobuz_semaine", "qobuz_qobuzissime", "qobuz_chronique", "qobuz_roundup"]) {
+        if (enabledSources.has(sid)) await markSourceChecked(sid);
+      }
+    } catch (e) {
+      console.error(`  Qobuz editor picks error: ${e.message}`);
+      for (const sid of ["qobuz_semaine", "qobuz_qobuzissime", "qobuz_chronique", "qobuz_roundup"]) {
+        if (enabledSources.has(sid)) await markSourceChecked(sid, e.message);
       }
     }
   }
 
-  // ---- Qobuz Grands Angles (dossiers only, no album inserts) ----
-  const dossiers = await scrapeQobuzGrandsAngles();
-  let dossierInserted = 0;
+  // ---- Qobuz Grands Angles ----
+  if (isEnabled("qobuz_grands_angles")) {
+    console.log("\n--- Qobuz Grands Angles ---");
+    try {
+      const dossiers = await scrapeQobuzGrandsAngles();
+      let dossierInserted = 0;
 
-  for (const d of dossiers) {
-    const { data: existing } = await supabase
-      .from("dossiers")
-      .select("id")
-      .eq("url", d.url)
-      .maybeSingle();
-    if (existing) continue;
+      for (const d of dossiers) {
+        const { data: existing } = await supabase
+          .from("dossiers")
+          .select("id")
+          .eq("url", d.url)
+          .maybeSingle();
+        if (existing) continue;
 
-    const { error } = await supabase.from("dossiers").insert({
-      title: d.title,
-      type: d.type,
-      url: d.url,
-    });
-    if (error) console.error(`  Dossier insert error: ${error.message}`);
-    else dossierInserted++;
+        const { error } = await supabase.from("dossiers").insert({
+          title: d.title,
+          type: d.type,
+          url: d.url,
+        });
+        if (error) console.error(`  Dossier insert error: ${error.message}`);
+        else dossierInserted++;
+      }
+
+      console.log(`  ${dossierInserted} new dossiers`);
+      await markSourceChecked("qobuz_grands_angles");
+    } catch (e) {
+      console.error(`  Grands Angles error: ${e.message}`);
+      await markSourceChecked("qobuz_grands_angles", e.message);
+    }
+  }
+
+  // ---- Qobuz Interviews ----
+  if (isEnabled("qobuz_interview")) {
+    console.log("\n--- Qobuz Interviews ---");
+    try {
+      const albums = await scrapeQobuzInterviews();
+      for (const ref of albums) {
+        const result = await processAlbum({
+          artist: "",
+          title: ref.albumTitle,
+          source: "qobuz_interview",
+          kind: ref.kind,
+          articleUrl: ref.articleUrl,
+          qobuzUrl: ref.qobuzUrl,
+        });
+        if (result.status === "inserted") totalInserted++;
+        else if (result.status === "existing") totalSkipped++;
+      }
+      await markSourceChecked("qobuz_interview");
+    } catch (e) {
+      console.error(`  Qobuz Interviews error: ${e.message}`);
+      await markSourceChecked("qobuz_interview", e.message);
+    }
+  }
+
+  // ---- Bandcamp Daily columns ----
+  for (const col of BANDCAMP_COLUMNS) {
+    if (!isEnabled(col.sourceId)) continue;
+    console.log(`\n--- Bandcamp ${col.label} ---`);
+    try {
+      const albums = await scrapeBandcampColumn(col.slug, col.label);
+      for (const album of albums) {
+        const result = await processAlbum({
+          artist: album.artist,
+          title: album.title,
+          source: "bandcamp",
+          kind: album.kind,
+          articleUrl: album.articleUrl,
+        });
+        if (result.status === "inserted") totalInserted++;
+        else if (result.status === "existing") totalSkipped++;
+      }
+      await markSourceChecked(col.sourceId);
+    } catch (e) {
+      console.error(`  Bandcamp ${col.label} error: ${e.message}`);
+      await markSourceChecked(col.sourceId, e.message);
+    }
+  }
+
+  // ---- Rough Trade ----
+  if (isEnabled("rough_trade")) {
+    console.log("\n--- Rough Trade ---");
+    try {
+      const albums = await scrapeRoughTrade();
+      for (const album of albums) {
+        const result = await processAlbum({
+          artist: album.artist,
+          title: album.title,
+          source: "rough_trade",
+          kind: album.kind,
+          articleUrl: album.articleUrl,
+        });
+        if (result.status === "inserted") totalInserted++;
+        else if (result.status === "existing") totalSkipped++;
+      }
+      await markSourceChecked("rough_trade");
+    } catch (e) {
+      console.error(`  Rough Trade error: ${e.message}`);
+      await markSourceChecked("rough_trade", e.message);
+    }
+  }
+
+  // ---- Aquarium Drunkard ----
+  if (isEnabled("aquarium_drunkard")) {
+    console.log("\n--- Aquarium Drunkard ---");
+    try {
+      const albums = await scrapeAquariumDrunkard();
+      for (const album of albums) {
+        const result = await processAlbum({
+          artist: album.artist,
+          title: album.title,
+          source: "aquarium_drunkard",
+          kind: album.kind,
+          articleUrl: album.articleUrl,
+        });
+        if (result.status === "inserted") totalInserted++;
+        else if (result.status === "existing") totalSkipped++;
+      }
+      await markSourceChecked("aquarium_drunkard");
+    } catch (e) {
+      console.error(`  Aquarium Drunkard error: ${e.message}`);
+      await markSourceChecked("aquarium_drunkard", e.message);
+    }
+  }
+
+  // ---- Hearing Things ----
+  if (isEnabled("hearing_things")) {
+    console.log("\n--- Hearing Things ---");
+    try {
+      const posts = await scrapeHearingThings();
+      for (const post of posts) {
+        const result = await processAlbum({
+          artist: post.artist,
+          title: post.title,
+          source: "hearing_things",
+          kind: post.kind,
+          articleUrl: post.articleUrl,
+        });
+        if (result.status === "inserted") totalInserted++;
+        else if (result.status === "existing") totalSkipped++;
+      }
+      await markSourceChecked("hearing_things");
+    } catch (e) {
+      console.error(`  Hearing Things error: ${e.message}`);
+      await markSourceChecked("hearing_things", e.message);
+    }
+  }
+
+  // ---- Tiny Desk ----
+  if (isEnabled("tiny_desk")) {
+    console.log("\n--- Tiny Desk ---");
+    try {
+      const concerts = await scrapeTinyDesk();
+      for (const concert of concerts) {
+        const result = await processArtistLatestAlbum({
+          artist: concert.artist,
+          source: "tiny_desk",
+          kind: concert.kind,
+          articleUrl: concert.articleUrl,
+        });
+        if (result.status === "inserted") totalInserted++;
+        else if (result.status === "existing") totalSkipped++;
+      }
+      await markSourceChecked("tiny_desk");
+    } catch (e) {
+      console.error(`  Tiny Desk error: ${e.message}`);
+      await markSourceChecked("tiny_desk", e.message);
+    }
+  }
+
+  // ---- TSF Jazz ----
+  if (isEnabled("tsfjazz")) {
+    console.log("\n--- TSF Jazz ---");
+    try {
+      const albums = await scrapeTSFJazz();
+      for (const album of albums) {
+        const result = await processAlbum({
+          artist: album.artist,
+          title: album.title,
+          source: "tsfjazz",
+          kind: album.kind,
+          articleUrl: album.articleUrl,
+        });
+        if (result.status === "inserted") totalInserted++;
+        else if (result.status === "existing") totalSkipped++;
+      }
+      await markSourceChecked("tsfjazz");
+    } catch (e) {
+      console.error(`  TSF Jazz error: ${e.message}`);
+      await markSourceChecked("tsfjazz", e.message);
+    }
+  }
+
+  // ---- Stubs: Gilles Peterson, PAM, Nova ----
+  if (isEnabled("gilles_peterson")) {
+    console.log("\n--- Gilles Peterson ---");
+    await scrapeGillesPeterson();
+    await markSourceChecked("gilles_peterson", "Not yet implemented");
+  }
+
+  if (isEnabled("pam")) {
+    console.log("\n--- Pan African Music ---");
+    await scrapePAM();
+    await markSourceChecked("pam", "Not yet implemented");
+  }
+
+  if (isEnabled("nova")) {
+    console.log("\n--- Nova Tunes ---");
+    await scrapeNovaTunes();
+    await markSourceChecked("nova", "Not yet implemented");
   }
 
   console.log(`\n=== Done ===`);
-  console.log(`  Releases: ${inserted} inserted, ${skipped} existing`);
-  console.log(`  Dossiers: ${dossierInserted} new`);
+  console.log(`  Inserted: ${totalInserted}`);
+  console.log(`  Existing/skipped: ${totalSkipped}`);
 }
 
 main().catch((err) => {

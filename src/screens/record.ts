@@ -1,6 +1,7 @@
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import * as player from "../player";
+import { renderDigDeeper } from "../digdeeper";
 import type { Release, Track, Mention, Entry } from "../types";
 
 const DEFAULT_TAGS = ["Intrigued", "Love at first listen", "For the evening", "Not now"];
@@ -88,6 +89,8 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     ${mentionsHTML}
     ${tracksHTML}
 
+    <div id="dig-deeper-mount"></div>
+
     <section class="record-section">
       <h3>First impressions</h3>
       <div class="tags" id="tags">
@@ -107,6 +110,11 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
       <button class="action-btn on-deck" id="btn-deck">Put on deck</button>
     </div>
   `;
+
+  // Dig deeper
+  const firstTrack = trackList.find((t) => t.is_first) || trackList[0];
+  const digMount = container.querySelector<HTMLDivElement>("#dig-deeper-mount")!;
+  renderDigDeeper(digMount, releaseId, firstTrack?.title || r.title, r.artist, r.title);
 
   container.querySelector("#back-btn")!.addEventListener("click", () => {
     player.stop();

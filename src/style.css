@@ -207,6 +207,14 @@ body {
 }
 .record-cover img { width: 100%; display: block; }
 .record-artist { font-size: 0.9rem; font-weight: 600; }
+.open-link {
+  display: inline-block;
+  font-size: 0.8rem;
+  color: var(--cobalt);
+  text-decoration: none;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
 .record-title { font-size: 1.3rem; font-weight: 700; margin-bottom: 1rem; }
 .record-section { margin-bottom: 1.5rem; }
 .record-section h3 {

@@ -145,9 +145,6 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
       ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="da-open-link">Open album in Qobuz</a>` : ""}
       <button class="da-view-link" data-view-release="${r.id}">View album details</button>
       <div class="da-tracks">${trackButtons}</div>
-      <div class="da-note-input">
-        <textarea class="note-input da-note-field" placeholder="Add a note..." rows="2"></textarea>
-      </div>
       <div class="da-actions">
         <button class="action-btn not-for-me da-let-go" data-entry-id="${album.entry.id}" data-release-id="${r.id}">Let go</button>
         <button class="action-btn on-deck da-keep" data-entry-id="${album.entry.id}" data-release-id="${r.id}">Keep it</button>
@@ -171,12 +168,7 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
       });
     });
 
-    // Let go
     li.querySelector<HTMLButtonElement>(".da-let-go")!.addEventListener("click", async () => {
-      const noteText = li.querySelector<HTMLTextAreaElement>(".da-note-field")!.value.trim();
-      if (noteText) {
-        await supabase.from("notes").insert({ body: noteText, release_id: r.id });
-      }
       await supabase.from("entries").update({
         status: "let_go",
         decided_at: new Date().toISOString(),
@@ -187,15 +179,14 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
 
     // Keep it — open track picker
     li.querySelector<HTMLButtonElement>(".da-keep")!.addEventListener("click", () => {
-      const noteText = li.querySelector<HTMLTextAreaElement>(".da-note-field")!.value.trim();
-      showTrackPicker(container, album, noteText);
+      showTrackPicker(container, album);
     });
 
     list.appendChild(li);
   }
 }
 
-function showTrackPicker(container: HTMLElement, album: DeckAlbum, noteText: string) {
+function showTrackPicker(container: HTMLElement, album: DeckAlbum) {
   const picker = container.querySelector<HTMLDivElement>("#track-picker")!;
   picker.hidden = false;
 
@@ -250,11 +241,6 @@ function showTrackPicker(container: HTMLElement, album: DeckAlbum, noteText: str
     const trackIds = [...checked].map((cb) => cb.value);
 
     if (!trackIds.length) return;
-
-    // Save note if any
-    if (noteText) {
-      await supabase.from("notes").insert({ body: noteText, release_id: album.release.id });
-    }
 
     // Update entry to kept
     await supabase.from("entries").update({

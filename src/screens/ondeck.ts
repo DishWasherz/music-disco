@@ -8,6 +8,9 @@ interface DeckItem {
   release: Release;
 }
 
+const REVISIT_DAYS = [3, 10, 30, 90, 180];
+const MAX_REVISITS_PER_DAY = 3;
+
 export async function renderOnDeck(container: HTMLElement) {
   container.innerHTML = `
     <header class="screen-header ondeck-header">
@@ -16,8 +19,10 @@ export async function renderOnDeck(container: HTMLElement) {
     <div id="now-playing"></div>
     <button class="play-all-btn" id="play-all">Play all</button>
     <ul id="deck-list" class="deck-list"></ul>
+    <div id="revisits"></div>
   `;
 
+  // Active on-deck picks
   const { data } = await supabase
     .from("picks")
     .select("*, track:tracks(*, release:releases(*))")
@@ -36,27 +41,27 @@ export async function renderOnDeck(container: HTMLElement) {
     container.querySelector("#deck-list")!.innerHTML =
       '<li class="empty">No tracks on deck yet. Browse the crate to add some.</li>';
     container.querySelector<HTMLButtonElement>("#play-all")!.style.display = "none";
-    return;
+  } else {
+    const queueTracks = items
+      .filter((i) => i.track.preview_url)
+      .map((i) => ({ trackId: i.track.id, previewUrl: i.track.preview_url! }));
+    player.setQueue(queueTracks);
+
+    container.querySelector("#play-all")!.addEventListener("click", () => {
+      player.playQueue(0);
+    });
+
+    renderList(container, items);
+    renderNowPlaying(container, items);
+
+    player.onChange(() => {
+      renderNowPlaying(container, items);
+      updatePlayStates(container);
+    });
   }
 
-  // Set up audio queue from DB preview URLs
-  const queueTracks = items
-    .filter((i) => i.track.preview_url)
-    .map((i) => ({ trackId: i.track.id, previewUrl: i.track.preview_url! }));
-  player.setQueue(queueTracks);
-
-  // Play all button
-  container.querySelector("#play-all")!.addEventListener("click", () => {
-    player.playQueue(0);
-  });
-
-  renderList(container, items);
-  renderNowPlaying(container, items);
-
-  player.onChange(() => {
-    renderNowPlaying(container, items);
-    updatePlayStates(container);
-  });
+  // Spaced repetition revisits
+  await renderRevisits(container);
 }
 
 function renderList(container: HTMLElement, items: DeckItem[]) {
@@ -76,36 +81,132 @@ function renderList(container: HTMLElement, items: DeckItem[]) {
         <p class="deck-track">${item.track.title}</p>
         <p class="deck-artist">${item.release.artist}</p>
       </div>
-      <button class="deck-play" data-track-id="${item.track.id}" data-deezer-id="${item.track.deezer_track_id || ""}">▶</button>
+      <button class="deck-play" data-track-id="${item.track.id}">▶</button>
       <div class="deck-actions">
         <button class="deck-btn let-go" data-pick-id="${item.pick.id}" data-action="let_go">Let go</button>
         <button class="deck-btn keep" data-pick-id="${item.pick.id}" data-action="kept">Keep</button>
       </div>
     `;
 
-    // Play button
     li.querySelector<HTMLButtonElement>(".deck-play")!.addEventListener("click", () => {
       if (!item.track.preview_url) return;
       player.play(item.track.id, item.track.preview_url);
     });
 
-    // Keep / Let go buttons
     li.querySelectorAll<HTMLButtonElement>(".deck-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const action = btn.dataset.action as "kept" | "let_go";
-        await supabase
-          .from("picks")
-          .update({
-            status: action,
-            ...(action === "kept" ? { kept_at: new Date().toISOString() } : {}),
-          })
-          .eq("id", btn.dataset.pickId);
+        const now = new Date().toISOString();
+        const updates: Record<string, any> = { status: action };
+
+        if (action === "kept") {
+          updates.kept_at = now;
+          updates.revisit_step = 0;
+          updates.next_revisit_at = new Date(
+            Date.now() + REVISIT_DAYS[0] * 86_400_000
+          ).toISOString();
+        }
+
+        await supabase.from("picks").update(updates).eq("id", btn.dataset.pickId);
         li.remove();
 
         if (player.getCurrentTrackId() === item.track.id) {
           player.stop();
         }
       });
+    });
+
+    list.appendChild(li);
+  }
+}
+
+async function renderRevisits(container: HTMLElement) {
+  const revisitsDiv = container.querySelector("#revisits")!;
+
+  const now = new Date().toISOString();
+  const { data: revisitPicks } = await supabase
+    .from("picks")
+    .select("*, track:tracks(*, release:releases(*))")
+    .eq("status", "kept")
+    .eq("retired", false)
+    .not("next_revisit_at", "is", null)
+    .lte("next_revisit_at", now)
+    .limit(MAX_REVISITS_PER_DAY);
+
+  const revisits: DeckItem[] = (revisitPicks || [])
+    .filter((p: any) => p.track?.release)
+    .map((p: any) => ({
+      pick: p as Pick,
+      track: p.track as Track,
+      release: p.track.release as Release,
+    }));
+
+  if (!revisits.length) return;
+
+  revisitsDiv.innerHTML = `
+    <section class="revisit-section">
+      <h3>Back from your journal</h3>
+      <ul class="deck-list" id="revisit-list"></ul>
+    </section>
+  `;
+
+  const list = revisitsDiv.querySelector("#revisit-list")!;
+
+  for (const item of revisits) {
+    const step = item.pick.revisit_step;
+    const daysAgo = item.pick.kept_at
+      ? Math.floor((Date.now() - new Date(item.pick.kept_at).getTime()) / 86_400_000)
+      : 0;
+
+    const li = document.createElement("li");
+    li.className = "deck-item revisit";
+    li.innerHTML = `
+      <div class="deck-item-cover">
+        ${item.release.cover_url ? `<img src="${item.release.cover_url}" alt="" loading="lazy" />` : '<div class="no-cover small"></div>'}
+      </div>
+      <div class="deck-item-info">
+        <p class="deck-track">${item.track.title}</p>
+        <p class="deck-artist">${item.release.artist} · kept ${daysAgo}d ago</p>
+      </div>
+      <button class="deck-play" data-track-id="${item.track.id}">▶</button>
+      <div class="deck-actions">
+        <button class="deck-btn let-go revisit-done" data-pick-id="${item.pick.id}">Done with it</button>
+        <button class="deck-btn keep revisit-love" data-pick-id="${item.pick.id}" data-step="${step}">Still love it</button>
+      </div>
+    `;
+
+    li.querySelector<HTMLButtonElement>(".deck-play")!.addEventListener("click", () => {
+      if (!item.track.preview_url) return;
+      player.play(item.track.id, item.track.preview_url);
+    });
+
+    // "Done with it" — retire
+    li.querySelector<HTMLButtonElement>(".revisit-done")!.addEventListener("click", async () => {
+      await supabase.from("picks").update({
+        retired: true,
+        next_revisit_at: null,
+      }).eq("id", item.pick.id);
+      li.remove();
+    });
+
+    // "Still love it" — advance to next step
+    li.querySelector<HTMLButtonElement>(".revisit-love")!.addEventListener("click", async () => {
+      const nextStep = step + 1;
+      const nextDays = REVISIT_DAYS[nextStep];
+      const updates: Record<string, any> = {
+        revisit_step: nextStep,
+        last_revisited_at: new Date().toISOString(),
+      };
+
+      if (nextDays !== undefined) {
+        updates.next_revisit_at = new Date(Date.now() + nextDays * 86_400_000).toISOString();
+      } else {
+        updates.next_revisit_at = null;
+        updates.retired = true;
+      }
+
+      await supabase.from("picks").update(updates).eq("id", item.pick.id);
+      li.remove();
     });
 
     list.appendChild(li);

@@ -386,6 +386,18 @@ body {
 .deck-btn.let-go { background: rgba(20,17,15,0.1); }
 .deck-btn.keep { background: var(--tomato); color: var(--white); }
 
+/* revisits */
+.revisit-section { margin-top: 2rem; border-top: 2px solid rgba(20,17,15,0.1); padding-top: 1rem; }
+.revisit-section h3 {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 0.75rem;
+  color: var(--cobalt);
+}
+.deck-item.revisit { border-left: 3px solid var(--cobalt); padding-left: 0.5rem; }
+
 /* now playing */
 .now-playing {
   display: flex;
@@ -452,7 +464,21 @@ body {
   margin-top: 0.25rem;
 }
 .badge.kept { background: var(--cobalt); color: var(--white); }
+.badge.stuck { background: var(--yellow); color: var(--ink); }
+.badge.faded { background: rgba(20,17,15,0.1); }
+.badge.retired { background: rgba(20,17,15,0.05); color: rgba(20,17,15,0.4); }
 .badge.let-go { background: rgba(20,17,15,0.1); }
+
+.stuck-summary {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 0.75rem;
+  background: var(--white);
+  border-radius: 8px;
+}
+.stuck-stat { font-size: 0.85rem; }
+.stuck-stat strong { font-size: 1.1rem; }
 .je-note { font-size: 0.85rem; margin-top: 0.25rem; }
 .handwritten { font-family: Caveat, cursive; color: var(--cobalt); font-size: 1rem; }
 

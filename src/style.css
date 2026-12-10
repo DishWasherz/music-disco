@@ -267,6 +267,7 @@ body {
   justify-content: center;
   flex-shrink: 0;
 }
+.track-play:disabled { opacity: 0.3; cursor: default; }
 .track-title { flex: 1; font-size: 0.9rem; }
 .track-select {
   font-size: 0.75rem;

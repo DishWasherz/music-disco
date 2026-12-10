@@ -5,22 +5,6 @@ import type { Release, Track, Mention, Entry } from "../types";
 
 const DEFAULT_TAGS = ["Intrigued", "Love at first listen", "For the evening", "Not now"];
 
-// Cache preview URLs fetched from Deezer
-const previewCache = new Map<number, string>();
-
-async function getPreviewUrl(deezerTrackId: number): Promise<string | null> {
-  if (previewCache.has(deezerTrackId)) return previewCache.get(deezerTrackId)!;
-  try {
-    const res = await fetch(`https://api.deezer.com/track/${deezerTrackId}`);
-    const data = await res.json();
-    const url = data.preview || null;
-    if (url) previewCache.set(deezerTrackId, url);
-    return url;
-  } catch {
-    return null;
-  }
-}
-
 function dedupeMentions(mentions: Mention[]): Mention[] {
   const seen = new Set<string>();
   return mentions.filter((m) => {
@@ -85,7 +69,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
         <ul class="track-list" id="track-list">
           ${trackList.map((t) => `
             <li class="track-item" data-track-id="${t.id}">
-              <button class="track-play" data-track-id="${t.id}" data-deezer-id="${t.deezer_track_id || ""}" aria-label="Play ${t.title}">▶</button>
+              <button class="track-play" data-track-id="${t.id}" data-preview="${t.preview_url || ""}" aria-label="Play ${t.title}" ${!t.preview_url ? "disabled" : ""}>▶</button>
               <span class="track-title">${t.title}</span>
               <label class="track-select">
                 <input type="checkbox" name="pick-track" value="${t.id}" />
@@ -149,21 +133,12 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     });
   });
 
-  // Track play — fetch real preview URL from Deezer
+  // Track play — use preview_url from DB
   container.querySelectorAll<HTMLButtonElement>(".track-play").forEach((btn) => {
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", () => {
       const trackId = btn.dataset.trackId!;
-      const deezerIdStr = btn.dataset.deezerId;
-      if (!deezerIdStr) return;
-      const deezerId = parseInt(deezerIdStr, 10);
-      if (!deezerId) return;
-
-      btn.textContent = "…";
-      const previewUrl = await getPreviewUrl(deezerId);
-      if (!previewUrl) {
-        btn.textContent = "✕";
-        return;
-      }
+      const previewUrl = btn.dataset.preview;
+      if (!previewUrl) return;
       player.play(trackId, previewUrl);
     });
   });

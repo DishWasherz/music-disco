@@ -18,6 +18,7 @@ export interface Track {
   position: number | null;
   deezer_track_id: number | null;
   spotify_track_id: string | null;
+  preview_url: string | null;
   is_first: boolean;
   cited_in_review: boolean;
 }

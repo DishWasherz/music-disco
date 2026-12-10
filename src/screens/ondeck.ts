@@ -8,21 +8,6 @@ interface DeckItem {
   release: Release;
 }
 
-const previewCache = new Map<number, string>();
-
-async function getPreviewUrl(deezerTrackId: number): Promise<string | null> {
-  if (previewCache.has(deezerTrackId)) return previewCache.get(deezerTrackId)!;
-  try {
-    const res = await fetch(`https://api.deezer.com/track/${deezerTrackId}`);
-    const data = await res.json();
-    const url = data.preview || null;
-    if (url) previewCache.set(deezerTrackId, url);
-    return url;
-  } catch {
-    return null;
-  }
-}
-
 export async function renderOnDeck(container: HTMLElement) {
   container.innerHTML = `
     <header class="screen-header ondeck-header">
@@ -54,14 +39,11 @@ export async function renderOnDeck(container: HTMLElement) {
     return;
   }
 
-  // Prefetch preview URLs for queue
-  const previewItems: Array<{ trackId: string; previewUrl: string }> = [];
-  for (const item of items) {
-    if (!item.track.deezer_track_id) continue;
-    const url = await getPreviewUrl(item.track.deezer_track_id);
-    if (url) previewItems.push({ trackId: item.track.id, previewUrl: url });
-  }
-  player.setQueue(previewItems);
+  // Set up audio queue from DB preview URLs
+  const queueTracks = items
+    .filter((i) => i.track.preview_url)
+    .map((i) => ({ trackId: i.track.id, previewUrl: i.track.preview_url! }));
+  player.setQueue(queueTracks);
 
   // Play all button
   container.querySelector("#play-all")!.addEventListener("click", () => {
@@ -102,13 +84,9 @@ function renderList(container: HTMLElement, items: DeckItem[]) {
     `;
 
     // Play button
-    li.querySelector<HTMLButtonElement>(".deck-play")!.addEventListener("click", async () => {
-      if (!item.track.deezer_track_id) return;
-      const btn = li.querySelector<HTMLButtonElement>(".deck-play")!;
-      btn.textContent = "…";
-      const url = await getPreviewUrl(item.track.deezer_track_id);
-      if (!url) { btn.textContent = "✕"; return; }
-      player.play(item.track.id, url);
+    li.querySelector<HTMLButtonElement>(".deck-play")!.addEventListener("click", () => {
+      if (!item.track.preview_url) return;
+      player.play(item.track.id, item.track.preview_url);
     });
 
     // Keep / Let go buttons

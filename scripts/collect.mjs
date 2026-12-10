@@ -357,6 +357,7 @@ async function insertTracksFromDeezer(releaseId, deezerAlbumId) {
     title: t.title,
     position: t.track_position,
     deezer_track_id: t.id,
+    preview_url: t.preview || null,
     is_first: i === 0,
     cited_in_review: false,
   }));

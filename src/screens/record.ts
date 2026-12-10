@@ -47,15 +47,10 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
 
   const selectedTags = new Set<string>(e?.impressions || []);
 
-  const notesHTML = noteList.length
-    ? `<section class="record-section">
-        <h3>Your notes</h3>
-        ${noteList.map((n) => {
-          const date = new Date(n.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-          return `<div class="saved-note"><p class="saved-note-body handwritten">${n.body}</p><span class="saved-note-date">${date}</span></div>`;
-        }).join("")}
-      </section>`
-    : "";
+  const savedNotesHTML = noteList.map((n) => {
+    const date = new Date(n.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    return `<div class="saved-note"><p class="saved-note-body handwritten">${n.body}</p><span class="saved-note-date">${date}</span></div>`;
+  }).join("");
 
   const mentionsHTML = mentionList.length
     ? `<section class="record-section">
@@ -101,7 +96,6 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     <h1 class="record-title">${r.title}</h1>
     ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="open-link">Open in Qobuz</a>` : ""}
     ${mentionsHTML}
-    ${notesHTML}
     ${tracksHTML}
 
     <div id="dig-deeper-mount"></div>
@@ -117,7 +111,9 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
 
     <section class="record-section">
       <h3>Notes</h3>
-      <textarea id="note-input" class="note-input" placeholder="A few words..." rows="3"></textarea>
+      <div id="notes-list">${savedNotesHTML}</div>
+      <textarea id="note-input" class="note-input" placeholder="Add a note..." rows="2"></textarea>
+      <button class="note-save-btn" id="note-save" disabled>Save note</button>
     </section>
 
     <div class="record-actions">
@@ -142,6 +138,30 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
       if (selectedTags.has(tag)) { selectedTags.delete(tag); btn.classList.remove("active"); }
       else { selectedTags.add(tag); btn.classList.add("active"); }
     });
+  });
+
+  // Inline note save
+  const noteInput = container.querySelector<HTMLTextAreaElement>("#note-input")!;
+  const noteSaveBtn = container.querySelector<HTMLButtonElement>("#note-save")!;
+  const notesList = container.querySelector<HTMLDivElement>("#notes-list")!;
+
+  noteInput.addEventListener("input", () => {
+    noteSaveBtn.disabled = !noteInput.value.trim();
+  });
+
+  noteSaveBtn.addEventListener("click", async () => {
+    const text = noteInput.value.trim();
+    if (!text) return;
+    noteSaveBtn.disabled = true;
+    noteSaveBtn.textContent = "Saving...";
+    await supabase.from("notes").insert({ body: text, release_id: releaseId });
+    const date = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    const noteEl = document.createElement("div");
+    noteEl.className = "saved-note";
+    noteEl.innerHTML = `<p class="saved-note-body handwritten">${text}</p><span class="saved-note-date">${date}</span>`;
+    notesList.prepend(noteEl);
+    noteInput.value = "";
+    noteSaveBtn.textContent = "Save note";
   });
 
   container.querySelectorAll<HTMLButtonElement>(".track-play").forEach((btn) => {
@@ -174,7 +194,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
 
   async function saveDecision(status: Entry["status"]) {
     const impressions = [...selectedTags];
-    const noteText = (container.querySelector<HTMLTextAreaElement>("#note-input")!).value.trim();
+    const unsavedNote = noteInput.value.trim();
 
     if (e) {
       await supabase
@@ -190,8 +210,8 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
       });
     }
 
-    if (noteText) {
-      await supabase.from("notes").insert({ body: noteText, release_id: releaseId });
+    if (unsavedNote) {
+      await supabase.from("notes").insert({ body: unsavedNote, release_id: releaseId });
     }
   }
 }

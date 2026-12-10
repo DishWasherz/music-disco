@@ -2,7 +2,7 @@ import { supabase } from "../supabase";
 import { navigate } from "../router";
 import * as player from "../player";
 import { renderDigDeeper } from "../digdeeper";
-import type { Release, Track, Mention, Entry } from "../types";
+import type { Release, Track, Mention, Entry, Note } from "../types";
 
 const DEFAULT_TAGS = ["Intrigued", "Love at first listen", "For the evening", "Not now"];
 
@@ -24,11 +24,13 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     { data: tracks },
     { data: mentions },
     { data: entry },
+    { data: notes },
   ] = await Promise.all([
     supabase.from("releases").select("*").eq("id", releaseId).single(),
     supabase.from("tracks").select("*").eq("release_id", releaseId).order("position"),
     supabase.from("mentions").select("*").eq("release_id", releaseId),
     supabase.from("entries").select("*").eq("release_id", releaseId).maybeSingle(),
+    supabase.from("notes").select("*").eq("release_id", releaseId).order("created_at", { ascending: false }),
   ]);
 
   if (!release) {
@@ -41,7 +43,19 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
   const mentionList = dedupeMentions((mentions || []) as Mention[]);
   const e = entry as Entry | null;
 
+  const noteList = (notes || []) as Note[];
+
   const selectedTags = new Set<string>(e?.impressions || []);
+
+  const notesHTML = noteList.length
+    ? `<section class="record-section">
+        <h3>Your notes</h3>
+        ${noteList.map((n) => {
+          const date = new Date(n.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+          return `<div class="saved-note"><p class="saved-note-body handwritten">${n.body}</p><span class="saved-note-date">${date}</span></div>`;
+        }).join("")}
+      </section>`
+    : "";
 
   const mentionsHTML = mentionList.length
     ? `<section class="record-section">
@@ -87,6 +101,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     <h1 class="record-title">${r.title}</h1>
     ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="open-link">Open in Qobuz</a>` : ""}
     ${mentionsHTML}
+    ${notesHTML}
     ${tracksHTML}
 
     <div id="dig-deeper-mount"></div>

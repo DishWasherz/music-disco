@@ -1,0 +1,23 @@
+:root {
+  font-family: Archivo, system-ui, sans-serif;
+  background: #FFF6E5;
+  color: #14110F;
+}
+
+body {
+  margin: 0;
+  display: flex;
+  justify-content: center;
+  min-height: 100vh;
+}
+
+#app {
+  max-width: 390px;
+  width: 100%;
+  padding: 2rem 1rem;
+  text-align: center;
+}
+
+h1 {
+  color: #2B4BF2;
+}

@@ -489,7 +489,7 @@ body {
   margin-bottom: 1rem;
   list-style: none;
 }
-.da-header { display: flex; gap: 0.75rem; margin-bottom: 0.5rem; }
+.da-header { display: flex; gap: 0.75rem; margin-bottom: 0.5rem; cursor: pointer; }
 .da-cover { width: 72px; height: 72px; border-radius: 6px; overflow: hidden; flex-shrink: 0; background: rgba(20,17,15,0.05); }
 .da-cover img { width: 100%; height: 100%; object-fit: cover; }
 .da-info { flex: 1; min-width: 0; }
@@ -534,6 +534,22 @@ body {
 .da-note-field { font-size: 0.95rem; }
 .da-actions { display: flex; gap: 0.75rem; }
 .da-actions .action-btn { font-size: 0.85rem; }
+.da-view-link {
+  display: block;
+  width: 100%;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--cobalt);
+  background: none;
+  border: 1px solid rgba(43,75,242,0.2);
+  border-radius: 8px;
+  padding: 0.4rem;
+  margin-bottom: 0.5rem;
+  cursor: pointer;
+  text-align: center;
+  min-height: 36px;
+}
 
 /* cited badge on record page */
 .cited-badge {

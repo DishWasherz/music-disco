@@ -1,4 +1,5 @@
 import { supabase } from "../supabase";
+import { navigate } from "../router";
 import * as player from "../player";
 import type { Pick, Track, Release, Entry, Note, Mention } from "../types";
 
@@ -129,7 +130,7 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
     li.dataset.releaseId = r.id;
 
     li.innerHTML = `
-      <div class="da-header">
+      <div class="da-header" role="button" data-nav-release="${r.id}">
         <div class="da-cover">
           ${r.cover_url ? `<img src="${r.cover_url}" alt="" loading="lazy" />` : '<div class="no-cover small"></div>'}
         </div>
@@ -142,6 +143,7 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
       </div>
       ${note ? `<p class="da-note handwritten">${note}</p>` : ""}
       ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="da-open-link">Open album in Qobuz</a>` : ""}
+      <button class="da-view-link" data-view-release="${r.id}">View album details</button>
       <div class="da-tracks">${trackButtons}</div>
       <div class="da-note-input">
         <textarea class="note-input da-note-field" placeholder="Add a note..." rows="2"></textarea>
@@ -151,6 +153,14 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
         <button class="action-btn on-deck da-keep" data-entry-id="${album.entry.id}" data-release-id="${r.id}">Keep it</button>
       </div>
     `;
+
+    // Tap header or view link to open record page
+    li.querySelector<HTMLDivElement>("[data-nav-release]")!.addEventListener("click", () => {
+      navigate(`/record/${r.id}`);
+    });
+    li.querySelector<HTMLButtonElement>("[data-view-release]")!.addEventListener("click", () => {
+      navigate(`/record/${r.id}`);
+    });
 
     // Track play buttons
     li.querySelectorAll<HTMLButtonElement>(".deck-track-play").forEach((btn) => {

@@ -1,5 +1,6 @@
 import { supabase } from "../supabase";
 import { navigate } from "../router";
+import * as deezer from "../deezer";
 
 type Tab = "reco" | "paste";
 let activeTab: Tab = "reco";
@@ -113,15 +114,11 @@ function renderManualTab(tab: HTMLElement) {
 
     let coverUrl: string | null = null;
     let deezerAlbumId: number | null = null;
-    try {
-      const q = `artist:"${artist}" album:"${title}"`;
-      const res = await fetch(`https://api.deezer.com/search/album?q=${encodeURIComponent(q)}&limit=1`);
-      const data = await res.json();
-      if (data.data?.[0]) {
-        coverUrl = data.data[0].cover_xl || data.data[0].cover_big || null;
-        deezerAlbumId = data.data[0].id;
-      }
-    } catch { /* skip */ }
+    const dz = await deezer.searchAlbum(artist, title);
+    if (dz) {
+      coverUrl = dz.cover_xl || dz.cover_big || null;
+      deezerAlbumId = dz.id;
+    }
 
     const { data: release, error } = await supabase
       .from("releases")
@@ -247,32 +244,20 @@ async function importOneLine(
   artist: string, trackTitle: string, albumTitle: string | null,
   sourceChip: string, isEntryPoints: boolean, favorite: boolean,
 ) {
-  // Search Deezer for the album
   let coverUrl: string | null = null;
   let deezerAlbumId: number | null = null;
   let deezerTrackId: number | null = null;
 
-  try {
-    const q = albumTitle
-      ? `artist:"${artist}" album:"${albumTitle}"`
-      : `artist:"${artist}" track:"${trackTitle}"`;
-    const res = await fetch(`https://api.deezer.com/search/album?q=${encodeURIComponent(q)}&limit=1`);
-    const data = await res.json();
-    if (data.data?.[0]) {
-      coverUrl = data.data[0].cover_xl || data.data[0].cover_big || null;
-      deezerAlbumId = data.data[0].id;
-    }
-  } catch { /* skip */ }
+  const dzAlbum = await deezer.searchAlbum(artist, albumTitle || trackTitle);
+  if (dzAlbum) {
+    coverUrl = dzAlbum.cover_xl || dzAlbum.cover_big || null;
+    deezerAlbumId = dzAlbum.id;
+  }
 
-  // Search for the track
-  try {
-    const q = `artist:"${artist}" track:"${trackTitle}"`;
-    const res = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=1`);
-    const data = await res.json();
-    if (data.data?.[0]) {
-      deezerTrackId = data.data[0].id;
-    }
-  } catch { /* skip */ }
+  const dzTrack = await deezer.searchTrack(artist, trackTitle);
+  if (dzTrack) {
+    deezerTrackId = dzTrack.id;
+  }
 
   // Create release
   const { data: release, error } = await supabase

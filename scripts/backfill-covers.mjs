@@ -33,10 +33,14 @@ async function main() {
     process.exit(1);
   }
 
-  console.log(`Found ${releases.length} releases without cover\n`);
+  const total = releases.length;
+  console.log(`Found ${total} releases without cover\n`);
   let updated = 0;
+  let notFound = 0;
 
-  for (const r of releases) {
+  for (let i = 0; i < total; i++) {
+    const r = releases[i];
+    const progress = `[${i + 1}/${total}]`;
     await sleep(250);
 
     // If we have a deezer album ID, fetch directly
@@ -48,7 +52,7 @@ async function main() {
         if (cover) {
           await supabase.from("releases").update({ cover_url: cover }).eq("id", r.id);
           updated++;
-          console.log(`  ${r.artist} - ${r.title}: cover from deezer ID`);
+          console.log(`${progress} ✓ ${r.artist} – ${r.title}`);
           continue;
         }
       } catch { /* try search fallback */ }
@@ -70,16 +74,19 @@ async function main() {
           if (!r.deezer_album_id) updates.deezer_album_id = best.id;
           await supabase.from("releases").update(updates).eq("id", r.id);
           updated++;
-          console.log(`  ${r.artist} - ${r.title}: cover from search`);
+          console.log(`${progress} ✓ ${r.artist} – ${r.title} (search)`);
           continue;
         }
       }
     } catch { /* skip */ }
 
-    console.log(`  ${r.artist} - ${r.title}: no cover found`);
+    notFound++;
+    console.log(`${progress} ✗ ${r.artist} – ${r.title}`);
   }
 
-  console.log(`\nDone: ${updated} covers updated out of ${releases.length}`);
+  console.log(`\n=== Done ===`);
+  console.log(`  Updated: ${updated}/${total}`);
+  console.log(`  Not found: ${notFound}`);
 }
 
 main().catch((err) => {

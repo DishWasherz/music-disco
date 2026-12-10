@@ -37,45 +37,68 @@ async function loadAlbums(container: HTMLElement) {
   const grid = container.querySelector<HTMLDivElement>("#crate-grid")!;
   grid.innerHTML = '<p class="loading">Loading…</p>';
 
-  let query = supabase
+  // Fetch entries with their releases
+  const statuses = currentFilter === "new" ? ["new"] : ["new", "later"];
+  const { data: entries, error } = await supabase
     .from("entries")
-    .select("*, release:releases(*), mentions:mentions(*)")
-    .in("status", currentFilter === "new" ? ["new"] : ["new", "later"])
-    .order("created_at", { referencedTable: "releases", ascending: false })
-    .limit(60);
-
-  if (currentFilter === "friends") {
-    query = supabase
-      .from("entries")
-      .select("*, release:releases!inner(*), mentions:mentions!inner(*)")
-      .in("status", ["new", "later"])
-      .eq("mentions.source", "manual")
-      .limit(60);
-  }
-
-  const { data, error } = await query;
+    .select("*, release:releases(*)")
+    .in("status", statuses)
+    .limit(100);
 
   if (error) {
     grid.innerHTML = `<p class="error">${error.message}</p>`;
     return;
   }
 
-  if (!data?.length) {
+  if (!entries?.length) {
     grid.innerHTML = '<p class="empty">No records in the crate yet.</p>';
     return;
   }
 
+  // Fetch mentions for all those releases
+  const releaseIds = entries
+    .map((e: any) => e.release?.id)
+    .filter(Boolean) as string[];
+
+  const { data: mentions } = releaseIds.length
+    ? await supabase
+        .from("mentions")
+        .select("*")
+        .in("release_id", releaseIds)
+    : { data: [] };
+
+  const mentionsByRelease = new Map<string, Mention[]>();
+  for (const m of (mentions || []) as Mention[]) {
+    if (!mentionsByRelease.has(m.release_id)) mentionsByRelease.set(m.release_id, []);
+    mentionsByRelease.get(m.release_id)!.push(m);
+  }
+
+  // Filter by source if needed
+  let filtered = entries as Array<Entry & { release: Release }>;
+
+  if (currentFilter === "friends") {
+    filtered = filtered.filter((e) => {
+      const ms = mentionsByRelease.get(e.release_id) || [];
+      return ms.some((m) => m.source === "manual");
+    });
+  }
+
+  if (!filtered.length) {
+    grid.innerHTML = '<p class="empty">No records match this filter.</p>';
+    return;
+  }
+
   grid.innerHTML = "";
-  for (const entry of data as Array<Entry & { release: Release; mentions: Mention[] }>) {
+  for (const entry of filtered) {
     const r = entry.release;
     if (!r) continue;
-    const mentions = entry.mentions || [];
+    const releaseMentions = mentionsByRelease.get(r.id) || [];
 
     const card = document.createElement("button");
     card.className = "crate-card";
     card.addEventListener("click", () => navigate(`/record/${r.id}`));
 
-    const stickers = mentions
+    const stickers = releaseMentions
       .map((m) => {
         if (m.source === "telerama") {
           return `<span class="sticker telerama">${m.grade || "T"}</span>`;

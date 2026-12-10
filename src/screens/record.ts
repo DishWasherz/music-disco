@@ -98,8 +98,6 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     ${mentionsHTML}
     ${tracksHTML}
 
-    <div id="dig-deeper-mount"></div>
-
     <section class="record-section">
       <h3>First impressions</h3>
       <div class="tags" id="tags">
@@ -109,12 +107,9 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
       </div>
     </section>
 
-    <section class="record-section">
-      <h3>Notes</h3>
-      <div id="notes-list">${savedNotesHTML}</div>
-      <textarea id="note-input" class="note-input" placeholder="Add a note..." rows="2"></textarea>
-      <button class="note-save-btn" id="note-save" disabled>Save note</button>
-    </section>
+    ${savedNotesHTML ? `<section class="record-section"><h3>Notes</h3><div id="notes-list">${savedNotesHTML}</div></section>` : '<div id="notes-list"></div>'}
+
+    <div id="dig-deeper-mount"></div>
 
     <div class="record-actions">
       <button class="action-btn not-for-me" id="btn-nope">Not for me</button>
@@ -138,30 +133,6 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
       if (selectedTags.has(tag)) { selectedTags.delete(tag); btn.classList.remove("active"); }
       else { selectedTags.add(tag); btn.classList.add("active"); }
     });
-  });
-
-  // Inline note save
-  const noteInput = container.querySelector<HTMLTextAreaElement>("#note-input")!;
-  const noteSaveBtn = container.querySelector<HTMLButtonElement>("#note-save")!;
-  const notesList = container.querySelector<HTMLDivElement>("#notes-list")!;
-
-  noteInput.addEventListener("input", () => {
-    noteSaveBtn.disabled = !noteInput.value.trim();
-  });
-
-  noteSaveBtn.addEventListener("click", async () => {
-    const text = noteInput.value.trim();
-    if (!text) return;
-    noteSaveBtn.disabled = true;
-    noteSaveBtn.textContent = "Saving...";
-    await supabase.from("notes").insert({ body: text, release_id: releaseId });
-    const date = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-    const noteEl = document.createElement("div");
-    noteEl.className = "saved-note";
-    noteEl.innerHTML = `<p class="saved-note-body handwritten">${text}</p><span class="saved-note-date">${date}</span>`;
-    notesList.prepend(noteEl);
-    noteInput.value = "";
-    noteSaveBtn.textContent = "Save note";
   });
 
   container.querySelectorAll<HTMLButtonElement>(".track-play").forEach((btn) => {
@@ -194,7 +165,6 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
 
   async function saveDecision(status: Entry["status"]) {
     const impressions = [...selectedTags];
-    const unsavedNote = noteInput.value.trim();
 
     if (e) {
       await supabase
@@ -208,10 +178,6 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
         impressions,
         decided_at: new Date().toISOString(),
       });
-    }
-
-    if (unsavedNote) {
-      await supabase.from("notes").insert({ body: unsavedNote, release_id: releaseId });
     }
   }
 }

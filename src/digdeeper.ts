@@ -28,14 +28,13 @@ export function renderDigDeeper(
   section.className = "record-section dig-deeper-section";
   section.innerHTML = `
     <a href="${url}" target="_blank" rel="noopener" class="dig-deeper-btn">Dig deeper</a>
-    <div class="dig-deeper-paste">
-      <textarea class="note-input dig-paste-input" placeholder="Paste what you learned..." rows="3"></textarea>
-      <button class="dig-paste-save" disabled>Save note</button>
-    </div>
+    <textarea class="note-input dig-paste-input" placeholder="Paste what you learned or write your own thoughts..." rows="3"></textarea>
+    <button class="dig-paste-save" disabled>Save note</button>
   `;
 
   const textarea = section.querySelector<HTMLTextAreaElement>(".dig-paste-input")!;
   const saveBtn = section.querySelector<HTMLButtonElement>(".dig-paste-save")!;
+  const notesList = container.closest("#screen")?.querySelector<HTMLDivElement>("#notes-list");
 
   textarea.addEventListener("input", () => {
     saveBtn.disabled = !textarea.value.trim();
@@ -47,8 +46,18 @@ export function renderDigDeeper(
     saveBtn.disabled = true;
     saveBtn.textContent = "Saving...";
     await supabase.from("notes").insert({ body: text, release_id: releaseId });
-    saveBtn.textContent = "Saved";
+
+    // Add note inline
+    const date = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    const noteEl = document.createElement("div");
+    noteEl.className = "saved-note";
+    noteEl.innerHTML = `<p class="saved-note-body handwritten">${text}</p><span class="saved-note-date">${date}</span>`;
+    if (notesList) {
+      notesList.prepend(noteEl);
+    }
+
     textarea.value = "";
+    saveBtn.textContent = "Save note";
   });
 
   container.appendChild(section);

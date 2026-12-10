@@ -37,6 +37,13 @@ async function loadAlbums(container: HTMLElement) {
   const grid = container.querySelector<HTMLDivElement>("#crate-grid")!;
   grid.innerHTML = '<p class="loading">Loading…</p>';
 
+  // Check auth state
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) {
+    grid.innerHTML = '<p class="error">Not signed in — please refresh and sign in.</p>';
+    return;
+  }
+
   // Fetch entries with their releases
   const statuses = currentFilter === "new" ? ["new"] : ["new", "later"];
   const { data: entries, error } = await supabase
@@ -46,12 +53,16 @@ async function loadAlbums(container: HTMLElement) {
     .limit(100);
 
   if (error) {
-    grid.innerHTML = `<p class="error">${error.message}</p>`;
+    grid.innerHTML = `<p class="error">Query error: ${error.message} (${error.code})</p>`;
     return;
   }
 
   if (!entries?.length) {
-    grid.innerHTML = '<p class="empty">No records in the crate yet.</p>';
+    // Debug: try a simple count
+    const { count, error: countErr } = await supabase
+      .from("entries")
+      .select("*", { count: "exact", head: true });
+    grid.innerHTML = `<p class="empty">No records in the crate. (Total entries: ${count ?? "err: " + countErr?.message})</p>`;
     return;
   }
 

@@ -112,8 +112,10 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     </div>
   `;
 
-  // Back button
-  container.querySelector("#back-btn")!.addEventListener("click", () => navigate("/crate"));
+  container.querySelector("#back-btn")!.addEventListener("click", () => {
+    player.stop();
+    navigate("/crate");
+  });
 
   // Tag toggling
   container.querySelectorAll<HTMLButtonElement>(".tag").forEach((btn) => {
@@ -156,14 +158,14 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     btn.textContent = n ? `Put ${n} track${n > 1 ? "s" : ""} on deck` : "Put on deck";
   }
 
-  // Not for me
   container.querySelector("#btn-nope")!.addEventListener("click", async () => {
+    player.stop();
     await saveDecision("not_for_me");
     navigate("/crate");
   });
 
-  // Put on deck
   container.querySelector("#btn-deck")!.addEventListener("click", async () => {
+    player.stop();
     await saveDecision("on_deck");
     navigate("/on-deck");
   });

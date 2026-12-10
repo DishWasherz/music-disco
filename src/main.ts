@@ -1,6 +1,6 @@
 import "./style.css";
 import { supabase } from "./supabase";
-import { route, navigate, start } from "./router";
+import { route, navigate, start, clearRoutes } from "./router";
 import { renderCrate } from "./screens/crate";
 import { renderRecord } from "./screens/record";
 import { renderOnDeck } from "./screens/ondeck";
@@ -69,6 +69,7 @@ function renderApp(_session: Session) {
   `;
 
   const screen = document.querySelector<HTMLDivElement>("#screen")!;
+  clearRoutes();
 
   // Nav highlighting
   function updateNav() {
@@ -116,4 +117,6 @@ async function init() {
   });
 }
 
-init();
+init().catch((err) => {
+  app.innerHTML = `<p class="error">Init error: ${err.message}</p>`;
+});

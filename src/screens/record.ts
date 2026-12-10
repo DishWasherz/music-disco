@@ -69,7 +69,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
         <ul class="track-list" id="track-list">
           ${trackList.map((t) => `
             <li class="track-item" data-track-id="${t.id}">
-              <button class="track-play" data-track-id="${t.id}" data-preview="${t.preview_url || ""}" aria-label="Play ${t.title}" ${!t.preview_url ? "disabled" : ""}>▶</button>
+              <button class="track-play" data-track-id="${t.id}" data-deezer-id="${t.deezer_track_id || ""}" aria-label="Play ${t.title}" ${!t.deezer_track_id ? "disabled" : ""}>▶</button>
               <span class="track-title">${t.title}</span>
               <label class="track-select">
                 <input type="checkbox" name="pick-track" value="${t.id}" />
@@ -133,13 +133,12 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     });
   });
 
-  // Track play — use preview_url from DB
   container.querySelectorAll<HTMLButtonElement>(".track-play").forEach((btn) => {
     btn.addEventListener("click", () => {
       const trackId = btn.dataset.trackId!;
-      const previewUrl = btn.dataset.preview;
-      if (!previewUrl) return;
-      player.play(trackId, previewUrl);
+      const deezerId = btn.dataset.deezerId;
+      if (!deezerId) return;
+      player.play(trackId, Number(deezerId));
     });
   });
 

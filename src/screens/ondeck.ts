@@ -43,8 +43,8 @@ export async function renderOnDeck(container: HTMLElement) {
     container.querySelector<HTMLButtonElement>("#play-all")!.style.display = "none";
   } else {
     const queueTracks = items
-      .filter((i) => i.track.preview_url)
-      .map((i) => ({ trackId: i.track.id, previewUrl: i.track.preview_url! }));
+      .filter((i) => i.track.deezer_track_id)
+      .map((i) => ({ trackId: i.track.id, deezerTrackId: i.track.deezer_track_id! }));
     player.setQueue(queueTracks);
 
     container.querySelector("#play-all")!.addEventListener("click", () => {
@@ -89,8 +89,8 @@ function renderList(container: HTMLElement, items: DeckItem[]) {
     `;
 
     li.querySelector<HTMLButtonElement>(".deck-play")!.addEventListener("click", () => {
-      if (!item.track.preview_url) return;
-      player.play(item.track.id, item.track.preview_url);
+      if (!item.track.deezer_track_id) return;
+      player.play(item.track.id, item.track.deezer_track_id);
     });
 
     li.querySelectorAll<HTMLButtonElement>(".deck-btn").forEach((btn) => {
@@ -176,8 +176,8 @@ async function renderRevisits(container: HTMLElement) {
     `;
 
     li.querySelector<HTMLButtonElement>(".deck-play")!.addEventListener("click", () => {
-      if (!item.track.preview_url) return;
-      player.play(item.track.id, item.track.preview_url);
+      if (!item.track.deezer_track_id) return;
+      player.play(item.track.id, item.track.deezer_track_id);
     });
 
     // "Done with it" — retire

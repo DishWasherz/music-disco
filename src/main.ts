@@ -1,18 +1,26 @@
 import "./style.css";
 import { supabase } from "./supabase";
+import { route, navigate, start } from "./router";
+import { renderCrate } from "./screens/crate";
+import { renderRecord } from "./screens/record";
+import { renderOnDeck } from "./screens/ondeck";
+import { renderJournal } from "./screens/journal";
+import { renderAddReco } from "./screens/addreco";
 import type { Session } from "@supabase/supabase-js";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 
 function renderLogin() {
   app.innerHTML = `
-    <h1>Discoveries</h1>
-    <p>Sign in with your email to get started.</p>
-    <form id="login-form">
-      <input type="email" id="email" placeholder="you@example.com" required />
-      <button type="submit">Send magic link</button>
-    </form>
-    <p id="login-msg" class="msg"></p>
+    <div class="login-screen">
+      <h1>Discoveries</h1>
+      <p>Sign in with your email to get started.</p>
+      <form id="login-form">
+        <input type="email" id="email" placeholder="you@example.com" required />
+        <button type="submit">Send magic link</button>
+      </form>
+      <p id="login-msg" class="msg"></p>
+    </div>
   `;
 
   app.querySelector<HTMLFormElement>("#login-form")!.addEventListener(
@@ -37,20 +45,55 @@ function renderLogin() {
   );
 }
 
-function renderHome(session: Session) {
+function renderApp(_session: Session) {
   app.innerHTML = `
-    <h1>Discoveries</h1>
-    <p>Signed in as ${session.user.email}</p>
-    <p>Your music journal is coming soon.</p>
-    <button id="sign-out">Sign out</button>
+    <div id="screen"></div>
+    <nav class="bottom-nav">
+      <button class="nav-btn" data-route="/crate">
+        <span class="nav-icon">📦</span>
+        <span class="nav-label">Crate</span>
+      </button>
+      <button class="nav-btn" data-route="/on-deck">
+        <span class="nav-icon">🎧</span>
+        <span class="nav-label">On deck</span>
+      </button>
+      <button class="nav-btn" data-route="/journal">
+        <span class="nav-icon">📓</span>
+        <span class="nav-label">Journal</span>
+      </button>
+      <button class="nav-btn" data-route="/add-reco">
+        <span class="nav-icon">➕</span>
+        <span class="nav-label">Add</span>
+      </button>
+    </nav>
   `;
 
-  app.querySelector<HTMLButtonElement>("#sign-out")!.addEventListener(
-    "click",
-    async () => {
-      await supabase.auth.signOut();
-    },
-  );
+  const screen = document.querySelector<HTMLDivElement>("#screen")!;
+
+  // Nav highlighting
+  function updateNav() {
+    const hash = window.location.hash.slice(1) || "/crate";
+    document.querySelectorAll<HTMLButtonElement>(".nav-btn").forEach((btn) => {
+      const r = btn.dataset.route!;
+      btn.classList.toggle("active", hash.startsWith(r));
+    });
+  }
+
+  document.querySelectorAll<HTMLButtonElement>(".nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => navigate(btn.dataset.route!));
+  });
+
+  window.addEventListener("hashchange", updateNav);
+
+  // Routes
+  route("/crate", () => renderCrate(screen));
+  route("/record/:id", ({ id }) => renderRecord(screen, id));
+  route("/on-deck", () => renderOnDeck(screen));
+  route("/journal", () => renderJournal(screen));
+  route("/add-reco", () => renderAddReco(screen));
+
+  start();
+  updateNav();
 }
 
 async function init() {
@@ -59,14 +102,14 @@ async function init() {
   } = await supabase.auth.getSession();
 
   if (session) {
-    renderHome(session);
+    renderApp(session);
   } else {
     renderLogin();
   }
 
   supabase.auth.onAuthStateChange((_event, session) => {
     if (session) {
-      renderHome(session);
+      renderApp(session);
     } else {
       renderLogin();
     }

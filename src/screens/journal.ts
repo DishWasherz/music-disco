@@ -26,7 +26,10 @@ function getPickBadge(pick: Pick): { label: string; css: string } {
 export async function renderJournal(container: HTMLElement) {
   container.innerHTML = `
     <header class="screen-header journal-header">
-      <h1>Journal</h1>
+      <div class="header-row">
+        <h1>Journal</h1>
+        <button class="sources-link" id="go-sources">Sources</button>
+      </div>
     </header>
     <div class="view-toggle">
       <button class="view-btn active" data-view="entries">Entries</button>
@@ -35,6 +38,8 @@ export async function renderJournal(container: HTMLElement) {
     <div id="journal-stuck-summary"></div>
     <div id="journal-content"></div>
   `;
+
+  container.querySelector("#go-sources")!.addEventListener("click", () => navigate("/sources"));
 
   container.querySelectorAll<HTMLButtonElement>(".view-btn").forEach((btn) => {
     btn.addEventListener("click", () => {

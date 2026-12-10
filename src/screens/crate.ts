@@ -42,7 +42,10 @@ let filters = loadFilters();
 export async function renderCrate(container: HTMLElement) {
   container.innerHTML = `
     <header class="screen-header crate-header">
-      <h1>The Crate</h1>
+      <div class="header-row">
+        <h1>The Crate</h1>
+        <button class="sources-link" id="go-sources">Sources</button>
+      </div>
     </header>
     <div class="crate-toolbar">
       <div class="when-toggle">
@@ -67,6 +70,8 @@ export async function renderCrate(container: HTMLElement) {
     <div class="active-filters" id="active-filters"></div>
     <div id="crate-grid" class="crate-grid"></div>
   `;
+
+  container.querySelector("#go-sources")!.addEventListener("click", () => navigate("/sources"));
 
   // When toggle
   container.querySelectorAll<HTMLButtonElement>(".when-btn").forEach((btn) => {

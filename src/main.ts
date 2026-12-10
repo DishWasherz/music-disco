@@ -6,6 +6,7 @@ import { renderRecord } from "./screens/record";
 import { renderOnDeck } from "./screens/ondeck";
 import { renderJournal } from "./screens/journal";
 import { renderAddReco } from "./screens/addreco";
+import { renderSources } from "./screens/sources";
 import type { Session } from "@supabase/supabase-js";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -92,6 +93,7 @@ function renderApp(_session: Session) {
   route("/on-deck", () => renderOnDeck(screen));
   route("/journal", () => renderJournal(screen));
   route("/add-reco", () => renderAddReco(screen));
+  route("/sources", () => renderSources(screen));
 
   start();
   updateNav();

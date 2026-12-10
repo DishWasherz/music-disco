@@ -36,6 +36,10 @@ export function renderDigDeeper(
   const saveBtn = section.querySelector<HTMLButtonElement>(".dig-paste-save")!;
   const notesList = container.closest("#screen")?.querySelector<HTMLDivElement>("#notes-list");
 
+  textarea.addEventListener("focus", () => {
+    setTimeout(() => textarea.scrollIntoView({ behavior: "smooth", block: "center" }), 300);
+  });
+
   textarea.addEventListener("input", () => {
     saveBtn.disabled = !textarea.value.trim();
   });

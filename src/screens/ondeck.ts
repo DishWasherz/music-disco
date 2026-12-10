@@ -123,14 +123,48 @@ function renderList(container: HTMLElement, items: DeckItem[]) {
 async function renderRevisits(container: HTMLElement) {
   const revisitsDiv = container.querySelector("#revisits")!;
 
-  const now = new Date().toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+
+  // Auto-skip revisits that are more than 7 days overdue
+  const { data: overdue } = await supabase
+    .from("picks")
+    .select("id, skipped_revisits, revisit_step, next_revisit_at")
+    .eq("status", "kept")
+    .eq("retired", false)
+    .not("next_revisit_at", "is", null)
+    .lte("next_revisit_at", sevenDaysAgo);
+
+  for (const p of overdue || []) {
+    const newSkipped = (p.skipped_revisits || 0) + 1;
+    if (newSkipped >= 2) {
+      await supabase.from("picks").update({
+        skipped_revisits: newSkipped,
+        retired: true,
+        next_revisit_at: null,
+      }).eq("id", p.id);
+    } else {
+      const nextStep = p.revisit_step + 1;
+      const nextDays = REVISIT_DAYS[nextStep];
+      await supabase.from("picks").update({
+        skipped_revisits: newSkipped,
+        revisit_step: nextStep,
+        next_revisit_at: nextDays
+          ? new Date(Date.now() + nextDays * 86_400_000).toISOString()
+          : null,
+        retired: !nextDays,
+      }).eq("id", p.id);
+    }
+  }
+
   const { data: revisitPicks } = await supabase
     .from("picks")
     .select("*, track:tracks(*, release:releases(*))")
     .eq("status", "kept")
     .eq("retired", false)
     .not("next_revisit_at", "is", null)
-    .lte("next_revisit_at", now)
+    .lte("next_revisit_at", nowIso)
     .limit(MAX_REVISITS_PER_DAY);
 
   const revisits: DeckItem[] = (revisitPicks || [])
@@ -180,7 +214,6 @@ async function renderRevisits(container: HTMLElement) {
       player.play(item.track.id, item.track.deezer_track_id);
     });
 
-    // "Done with it" — retire
     li.querySelector<HTMLButtonElement>(".revisit-done")!.addEventListener("click", async () => {
       await supabase.from("picks").update({
         retired: true,
@@ -189,14 +222,20 @@ async function renderRevisits(container: HTMLElement) {
       li.remove();
     });
 
-    // "Still love it" — advance to next step
     li.querySelector<HTMLButtonElement>(".revisit-love")!.addEventListener("click", async () => {
+      const now = new Date().toISOString();
       const nextStep = step + 1;
       const nextDays = REVISIT_DAYS[nextStep];
       const updates: Record<string, any> = {
         revisit_step: nextStep,
-        last_revisited_at: new Date().toISOString(),
+        last_revisited_at: now,
+        skipped_revisits: 0,
       };
+
+      // 10-day revisit is step 1; "Still love it" at step >= 1 means Stuck
+      if (step >= 1 && !item.pick.loved_at) {
+        updates.loved_at = now;
+      }
 
       if (nextDays !== undefined) {
         updates.next_revisit_at = new Date(Date.now() + nextDays * 86_400_000).toISOString();

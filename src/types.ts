@@ -56,6 +56,8 @@ export interface Pick {
   next_revisit_at: string | null;
   last_revisited_at: string | null;
   retired: boolean;
+  loved_at: string | null;
+  skipped_revisits: number;
 }
 
 export interface Note {

@@ -6,17 +6,13 @@ type View = "entries" | "wall";
 
 let currentView: View = "entries";
 
-const STUCK_DAYS = 30;
-
-function daysSince(dateStr: string): number {
-  return Math.floor((Date.now() - new Date(dateStr).getTime()) / 86_400_000);
-}
-
 function getStuckBadge(pick: Pick): { label: string; css: string } {
-  if (pick.status === "let_go") return { label: "Faded", css: "faded" };
+  if (pick.status === "let_go") return { label: "Let go", css: "let-go" };
+  if (pick.retired && pick.skipped_revisits >= 2) return { label: "Faded", css: "faded" };
   if (pick.retired) return { label: "Retired", css: "retired" };
-  if (pick.kept_at && daysSince(pick.kept_at) >= STUCK_DAYS) return { label: "Stuck", css: "stuck" };
-  return { label: "Kept", css: "kept" };
+  if (pick.loved_at) return { label: "Stuck", css: "stuck" };
+  if (pick.skipped_revisits >= 2) return { label: "Faded", css: "faded" };
+  return { label: "", css: "" };
 }
 
 export async function renderJournal(container: HTMLElement) {
@@ -129,7 +125,7 @@ function renderEntries(
         <p class="je-date">${dateStr}</p>
         <p class="je-track">${item.track.title}</p>
         <p class="je-artist">${item.release.artist}</p>
-        <span class="badge ${badge.css}">${badge.label}</span>
+        ${badge.label ? `<span class="badge ${badge.css}">${badge.label}</span>` : ""}
         ${notes.length ? `<p class="je-note handwritten">${notes[0].body}</p>` : ""}
       </div>
     `;

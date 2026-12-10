@@ -99,7 +99,13 @@ async function scrapeQobuzEditorPicks() {
 async function scrapeQobuzArticleAlbums(article) {
   console.log(`  Scraping: ${article.slug.split("/").pop()}`);
   await sleep(500);
-  const doc = await fetchHTML(article.url);
+  let doc;
+  try {
+    doc = await fetchHTML(article.url);
+  } catch (e) {
+    console.warn(`  Skipped article: ${e.message}`);
+    return [];
+  }
 
   const albumLinks = doc.querySelectorAll("a[href*='/fr-fr/album/']");
   const albums = [];
@@ -420,62 +426,64 @@ async function main() {
     const albumRefs = await scrapeQobuzArticleAlbums(article);
 
     for (const ref of albumRefs) {
-      // The slug is "album-name-artist-name" — search Deezer with the slug words
-      const searchTerms = slugToWords(ref.slug);
-      const deezer = await searchDeezer(
-        searchTerms.split(" ").slice(-2).join(" "),
-        searchTerms.split(" ").slice(0, -2).join(" ")
-      );
+      try {
+        const searchTerms = slugToWords(ref.slug);
+        const deezer = await searchDeezer(
+          searchTerms.split(" ").slice(-2).join(" "),
+          searchTerms.split(" ").slice(0, -2).join(" ")
+        );
 
-      // Also try with the link text if we have it
-      const deezerAlt =
-        !deezer && ref.albumTitle && ref.albumTitle !== searchTerms
-          ? await searchDeezer("", ref.albumTitle)
-          : null;
+        const deezerAlt =
+          !deezer && ref.albumTitle && ref.albumTitle !== searchTerms
+            ? await searchDeezer("", ref.albumTitle)
+            : null;
 
-      const d = deezer || deezerAlt;
-      const artist = d?.artist?.name || "";
-      const title = d?.title || ref.albumTitle;
+        const d = deezer || deezerAlt;
+        const artist = d?.artist?.name || "";
+        const title = d?.title || ref.albumTitle;
 
-      if (!artist && !title) continue;
+        if (!artist && !title) continue;
 
-      const existing = await findExistingRelease(d, artist, title);
-      if (existing) {
-        await insertMention(existing.id, {
+        const existing = await findExistingRelease(d, artist, title);
+        if (existing) {
+          await insertMention(existing.id, {
+            source: "qobuz",
+            kind: ref.kind,
+            url: ref.articleUrl,
+          });
+          skipped++;
+          continue;
+        }
+
+        if (!artist) continue;
+
+        const release = await insertRelease({
+          artist,
+          title,
+          coverUrl: d?.cover_xl || d?.cover_big,
+          deezerAlbumId: d?.id,
+          qobuzUrl: ref.qobuzUrl,
+        });
+        if (!release) continue;
+
+        await insertMention(release.id, {
           source: "qobuz",
           kind: ref.kind,
           url: ref.articleUrl,
         });
-        skipped++;
-        continue;
+
+        if (d) await insertTracksFromDeezer(release.id, d.id);
+
+        await supabase.from("entries").insert({
+          release_id: release.id,
+          status: "new",
+        });
+
+        inserted++;
+        console.log(`  Inserted: ${artist} - ${title}`);
+      } catch (e) {
+        console.warn(`  Skipped album: ${e.message}`);
       }
-
-      if (!artist) continue;
-
-      const release = await insertRelease({
-        artist,
-        title,
-        coverUrl: d?.cover_xl || d?.cover_big,
-        deezerAlbumId: d?.id,
-        qobuzUrl: ref.qobuzUrl,
-      });
-      if (!release) continue;
-
-      await insertMention(release.id, {
-        source: "qobuz",
-        kind: ref.kind,
-        url: ref.articleUrl,
-      });
-
-      if (d) await insertTracksFromDeezer(release.id, d.id);
-
-      await supabase.from("entries").insert({
-        release_id: release.id,
-        status: "new",
-      });
-
-      inserted++;
-      console.log(`  Inserted: ${artist} - ${title}`);
     }
   }
 

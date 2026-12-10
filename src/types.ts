@@ -41,7 +41,7 @@ export interface Mention {
 export interface Entry {
   id: string;
   release_id: string;
-  status: "new" | "later" | "on_deck" | "not_for_me";
+  status: "new" | "later" | "on_deck" | "not_for_me" | "kept" | "let_go";
   impressions: string[] | null;
   decided_at: string | null;
 }

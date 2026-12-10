@@ -481,6 +481,108 @@ body {
 .deck-btn.let-go { background: rgba(20,17,15,0.1); }
 .deck-btn.keep { background: var(--tomato); color: var(--white); }
 
+/* deck album cards */
+.deck-album {
+  background: var(--white);
+  border-radius: 12px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  list-style: none;
+}
+.da-header { display: flex; gap: 0.75rem; margin-bottom: 0.5rem; }
+.da-cover { width: 72px; height: 72px; border-radius: 6px; overflow: hidden; flex-shrink: 0; background: rgba(20,17,15,0.05); }
+.da-cover img { width: 100%; height: 100%; object-fit: cover; }
+.da-info { flex: 1; min-width: 0; }
+.da-artist { font-size: 0.8rem; font-weight: 600; }
+.da-title { font-size: 0.75rem; color: rgba(20,17,15,0.6); margin-bottom: 0.3rem; }
+.da-stickers { display: flex; gap: 3px; flex-wrap: wrap; margin-bottom: 0.25rem; }
+.da-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+.deck-tag {
+  font-size: 0.6rem;
+  font-weight: 600;
+  padding: 1px 5px;
+  background: rgba(20,17,15,0.07);
+  border-radius: 999px;
+}
+.da-note { font-size: 0.9rem; margin-bottom: 0.5rem; }
+.da-open-link {
+  display: inline-block;
+  font-size: 0.8rem;
+  color: var(--cobalt);
+  text-decoration: none;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+.da-tracks { display: flex; flex-direction: column; gap: 4px; margin-bottom: 0.5rem; }
+.deck-track-play {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid rgba(20,17,15,0.1);
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  min-height: 36px;
+  text-align: left;
+}
+.deck-track-play:disabled { opacity: 0.3; cursor: default; }
+.dtp-icon { font-size: 0.8rem; color: var(--tomato); flex-shrink: 0; }
+.dtp-title { font-size: 0.8rem; }
+.da-note-input { margin-bottom: 0.5rem; }
+.da-note-field { font-size: 0.95rem; }
+.da-actions { display: flex; gap: 0.75rem; }
+.da-actions .action-btn { font-size: 0.85rem; }
+
+/* cited badge on record page */
+.cited-badge {
+  font-size: 0.6rem;
+  font-weight: 600;
+  color: var(--cobalt);
+  background: rgba(43,75,242,0.1);
+  padding: 1px 5px;
+  border-radius: 999px;
+  text-transform: uppercase;
+}
+
+/* track picker overlay */
+.picker-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(20,17,15,0.5);
+  z-index: 200;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.picker-sheet {
+  background: var(--cream);
+  border-radius: 16px 16px 0 0;
+  padding: 1.5rem 1rem;
+  max-width: 390px;
+  width: 100%;
+  max-height: 80vh;
+  overflow-y: auto;
+}
+.picker-sheet h3 { font-size: 1.1rem; font-weight: 700; margin-bottom: 0.25rem; }
+.picker-hint { font-size: 0.8rem; color: rgba(20,17,15,0.5); margin-bottom: 1rem; }
+.picker-list { display: flex; flex-direction: column; gap: 2px; margin-bottom: 1rem; }
+.picker-track {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border-radius: 8px;
+  cursor: pointer;
+  min-height: 44px;
+}
+.picker-track:has(input:checked) { background: rgba(43,75,242,0.08); }
+.picker-track input { accent-color: var(--cobalt); width: 18px; height: 18px; }
+.picker-pos { font-size: 0.75rem; color: rgba(20,17,15,0.4); min-width: 1.5rem; text-align: right; }
+.picker-name { font-size: 0.9rem; }
+.picker-actions { display: flex; gap: 0.75rem; }
+
 /* revisits */
 .revisit-section { margin-top: 2rem; border-top: 2px solid rgba(20,17,15,0.1); padding-top: 1rem; }
 .revisit-section h3 {
@@ -563,6 +665,8 @@ body {
 .badge.faded { background: rgba(20,17,15,0.1); }
 .badge.retired { background: rgba(20,17,15,0.05); color: rgba(20,17,15,0.4); }
 .badge.let-go { background: rgba(20,17,15,0.1); }
+.je-let-go { opacity: 0.5; }
+.wall-let-go { opacity: 0.4; filter: grayscale(0.5); }
 
 .stuck-summary {
   display: flex;

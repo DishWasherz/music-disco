@@ -16,7 +16,7 @@ function dedupeMentions(mentions: Mention[]): Mention[] {
 }
 
 export async function renderRecord(container: HTMLElement, releaseId: string) {
-  container.innerHTML = '<p class="loading">Loading…</p>';
+  container.innerHTML = '<p class="loading">Loading...</p>';
 
   const [
     { data: release },
@@ -41,23 +41,22 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
   const e = entry as Entry | null;
 
   const selectedTags = new Set<string>(e?.impressions || []);
-  const selectedTracks = new Set<string>();
 
   const mentionsHTML = mentionList.length
     ? `<section class="record-section">
         <h3>What the press says</h3>
         ${mentionList.map((m) => {
           const label = m.source === "telerama"
-            ? `Télérama ${m.grade || ""}`
+            ? `Telerama ${m.grade || ""}`
             : m.source === "qobuz"
               ? m.kind || "Qobuz"
               : m.recommended_by || "Reco";
-          const summary = m.summary || (m.source === "telerama" ? `Rated ${m.grade || "recommended"} by Télérama.` : "");
+          const summary = m.summary || (m.source === "telerama" ? `Rated ${m.grade || "recommended"} by Telerama.` : "");
           return `
             <div class="mention">
               <span class="sticker ${m.source}">${label}</span>
               ${summary ? `<p class="mention-summary">${summary}</p>` : ""}
-              ${m.url ? `<a href="${m.url}" target="_blank" rel="noopener" class="mention-link">Read article →</a>` : ""}
+              ${m.url ? `<a href="${m.url}" target="_blank" rel="noopener" class="mention-link">Read article</a>` : ""}
             </div>`;
         }).join("")}
       </section>`
@@ -69,12 +68,9 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
         <ul class="track-list" id="track-list">
           ${trackList.map((t) => `
             <li class="track-item" data-track-id="${t.id}">
-              <button class="track-play" data-track-id="${t.id}" data-deezer-id="${t.deezer_track_id || ""}" aria-label="Play ${t.title}" ${!t.deezer_track_id ? "disabled" : ""}>▶</button>
+              <button class="track-play" data-track-id="${t.id}" data-deezer-id="${t.deezer_track_id || ""}" aria-label="Play ${t.title}" ${!t.deezer_track_id ? "disabled" : ""}>&#9654;</button>
               <span class="track-title">${t.title}</span>
-              <label class="track-select">
-                <input type="checkbox" name="pick-track" value="${t.id}" />
-                Deck
-              </label>
+              ${t.cited_in_review ? '<span class="cited-badge">cited</span>' : ""}
             </li>
           `).join("")}
         </ul>
@@ -82,13 +78,13 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     : "";
 
   container.innerHTML = `
-    <button class="back-btn" id="back-btn">← Back</button>
+    <button class="back-btn" id="back-btn">&larr; Back</button>
     <div class="record-cover">
-      ${r.cover_url ? `<img src="${r.cover_url}" alt="${r.artist} – ${r.title}" />` : '<div class="no-cover large"></div>'}
+      ${r.cover_url ? `<img src="${r.cover_url}" alt="${r.artist} - ${r.title}" />` : '<div class="no-cover large"></div>'}
     </div>
     <h2 class="record-artist">${r.artist}</h2>
     <h1 class="record-title">${r.title}</h1>
-    ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="open-link">Open in Qobuz →</a>` : ""}
+    ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="open-link">Open in Qobuz</a>` : ""}
     ${mentionsHTML}
     ${tracksHTML}
 
@@ -103,7 +99,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
 
     <section class="record-section">
       <h3>Notes</h3>
-      <textarea id="note-input" class="note-input" placeholder="A few words…" rows="3"></textarea>
+      <textarea id="note-input" class="note-input" placeholder="A few words..." rows="3"></textarea>
     </section>
 
     <div class="record-actions">
@@ -117,21 +113,11 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     navigate("/crate");
   });
 
-  // Tag toggling
   container.querySelectorAll<HTMLButtonElement>(".tag").forEach((btn) => {
     btn.addEventListener("click", () => {
       const tag = btn.dataset.tag!;
       if (selectedTags.has(tag)) { selectedTags.delete(tag); btn.classList.remove("active"); }
       else { selectedTags.add(tag); btn.classList.add("active"); }
-    });
-  });
-
-  // Track selection
-  container.querySelectorAll<HTMLInputElement>('input[name="pick-track"]').forEach((cb) => {
-    cb.addEventListener("change", () => {
-      if (cb.checked) selectedTracks.add(cb.value);
-      else selectedTracks.delete(cb.value);
-      updateDeckButton();
     });
   });
 
@@ -144,19 +130,12 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     });
   });
 
-  // Update play button states
   player.onChange(() => {
     container.querySelectorAll<HTMLButtonElement>(".track-play").forEach((btn) => {
       const isThis = btn.dataset.trackId === player.getCurrentTrackId();
       btn.textContent = isThis && player.isPlaying() ? "⏸" : "▶";
     });
   });
-
-  function updateDeckButton() {
-    const btn = container.querySelector<HTMLButtonElement>("#btn-deck")!;
-    const n = selectedTracks.size;
-    btn.textContent = n ? `Put ${n} track${n > 1 ? "s" : ""} on deck` : "Put on deck";
-  }
 
   container.querySelector("#btn-nope")!.addEventListener("click", async () => {
     player.stop();
@@ -190,23 +169,6 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
 
     if (noteText) {
       await supabase.from("notes").insert({ body: noteText, release_id: releaseId });
-    }
-
-    if (status === "on_deck") {
-      const tracksToAdd = selectedTracks.size
-        ? [...selectedTracks]
-        : trackList.filter((t) => t.is_first).map((t) => t.id);
-
-      for (const trackId of tracksToAdd) {
-        const { data: existing } = await supabase
-          .from("picks")
-          .select("id")
-          .eq("track_id", trackId)
-          .maybeSingle();
-        if (!existing) {
-          await supabase.from("picks").insert({ track_id: trackId, status: "on_deck" });
-        }
-      }
     }
   }
 }

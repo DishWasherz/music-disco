@@ -1,13 +1,21 @@
 import { supabase } from "../supabase";
 import { navigate } from "../router";
-import type { Pick, Track, Release, Note } from "../types";
+import type { Pick, Track, Release, Note, Entry } from "../types";
 
 type View = "entries" | "wall";
 
 let currentView: View = "entries";
 
-function getStuckBadge(pick: Pick): { label: string; css: string } {
-  if (pick.status === "let_go") return { label: "Let go", css: "let-go" };
+interface JournalItem {
+  release: Release;
+  pick: Pick | null;
+  track: Track | null;
+  entry: Entry | null;
+  badge: { label: string; css: string };
+  date: string;
+}
+
+function getPickBadge(pick: Pick): { label: string; css: string } {
   if (pick.retired && pick.skipped_revisits >= 2) return { label: "Faded", css: "faded" };
   if (pick.retired) return { label: "Retired", css: "retired" };
   if (pick.loved_at) return { label: "Stuck", css: "stuck" };
@@ -43,21 +51,48 @@ export async function renderJournal(container: HTMLElement) {
 async function loadJournal(container: HTMLElement) {
   const content = container.querySelector("#journal-content")!;
   const summary = container.querySelector("#journal-stuck-summary")!;
-  content.innerHTML = '<p class="loading">Loading…</p>';
+  content.innerHTML = '<p class="loading">Loading...</p>';
 
+  // Kept tracks (via picks)
   const { data: picks } = await supabase
     .from("picks")
     .select("*, track:tracks(*, release:releases(*))")
-    .in("status", ["kept", "let_go"])
+    .eq("status", "kept")
     .order("kept_at", { ascending: false });
 
-  const items = (picks || [])
+  const pickItems: JournalItem[] = (picks || [])
     .filter((p: any) => p.track?.release)
     .map((p: any) => ({
+      release: p.track.release as Release,
       pick: p as Pick,
       track: p.track as Track,
-      release: p.track.release as Release,
+      entry: null,
+      badge: getPickBadge(p as Pick),
+      date: (p as Pick).kept_at || "",
     }));
+
+  // Let-go albums (entries with let_go, no picks)
+  const { data: letGoEntries } = await supabase
+    .from("entries")
+    .select("*, release:releases(*)")
+    .eq("status", "let_go")
+    .order("decided_at", { ascending: false });
+
+  const letGoItems: JournalItem[] = (letGoEntries || [])
+    .filter((e: any) => e.release)
+    .map((e: any) => ({
+      release: e.release as Release,
+      pick: null,
+      track: null,
+      entry: e as Entry,
+      badge: { label: "Let go", css: "let-go" },
+      date: (e as Entry).decided_at || "",
+    }));
+
+  // Merge and sort by date descending
+  const items = [...pickItems, ...letGoItems].sort((a, b) =>
+    b.date.localeCompare(a.date)
+  );
 
   const releaseIds = [...new Set(items.map((i) => i.release.id))];
   const { data: notes } = releaseIds.length
@@ -77,20 +112,21 @@ async function loadJournal(container: HTMLElement) {
 
   if (!items.length) {
     summary.innerHTML = "";
-    content.innerHTML = '<p class="empty">Nothing in the journal yet. Keep or let go of tracks on deck.</p>';
+    content.innerHTML = '<p class="empty">Nothing in the journal yet. Keep or let go of albums on deck.</p>';
     return;
   }
 
-  // Stuck summary
-  const stuckCount = items.filter((i) => getStuckBadge(i.pick).css === "stuck").length;
-  const fadedCount = items.filter((i) => getStuckBadge(i.pick).css === "faded").length;
-  const keptCount = items.filter((i) => i.pick.status === "kept" && !i.pick.retired).length;
+  const stuckCount = items.filter((i) => i.badge.css === "stuck").length;
+  const fadedCount = items.filter((i) => i.badge.css === "faded").length;
+  const keptCount = items.filter((i) => i.pick && !i.pick.retired).length;
+  const letGoCount = letGoItems.length;
 
   summary.innerHTML = `
     <div class="stuck-summary">
       <span class="stuck-stat"><strong>${stuckCount}</strong> stuck</span>
       <span class="stuck-stat"><strong>${fadedCount}</strong> faded</span>
       <span class="stuck-stat"><strong>${keptCount}</strong> kept</span>
+      <span class="stuck-stat"><strong>${letGoCount}</strong> let go</span>
     </div>
   `;
 
@@ -103,29 +139,30 @@ async function loadJournal(container: HTMLElement) {
 
 function renderEntries(
   content: Element,
-  items: Array<{ pick: Pick; track: Track; release: Release }>,
-  notesByRelease: Map<string, Note[]>
+  items: JournalItem[],
+  notesByRelease: Map<string, Note[]>,
 ) {
   content.innerHTML = "";
 
   for (const item of items) {
     const notes = notesByRelease.get(item.release.id) || [];
-    const badge = getStuckBadge(item.pick);
-    const dateStr = item.pick.kept_at
-      ? new Date(item.pick.kept_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+    const dateStr = item.date
+      ? new Date(item.date).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
       : "";
 
+    const isLetGo = item.badge.css === "let-go";
+
     const card = document.createElement("div");
-    card.className = "journal-entry";
+    card.className = `journal-entry${isLetGo ? " je-let-go" : ""}`;
     card.innerHTML = `
       <div class="je-cover" role="button" data-release-id="${item.release.id}">
         ${item.release.cover_url ? `<img src="${item.release.cover_url}" alt="" loading="lazy" />` : '<div class="no-cover small"></div>'}
       </div>
       <div class="je-info">
         <p class="je-date">${dateStr}</p>
-        <p class="je-track">${item.track.title}</p>
+        <p class="je-track">${item.track ? item.track.title : item.release.title}</p>
         <p class="je-artist">${item.release.artist}</p>
-        ${badge.label ? `<span class="badge ${badge.css}">${badge.label}</span>` : ""}
+        ${item.badge.label ? `<span class="badge ${item.badge.css}">${item.badge.label}</span>` : ""}
         ${notes.length ? `<p class="je-note handwritten">${notes[0].body}</p>` : ""}
       </div>
     `;
@@ -138,10 +175,7 @@ function renderEntries(
   }
 }
 
-function renderWall(
-  content: Element,
-  items: Array<{ pick: Pick; track: Track; release: Release }>
-) {
+function renderWall(content: Element, items: JournalItem[]) {
   const seen = new Set<string>();
   content.innerHTML = '<div class="wall-grid"></div>';
   const grid = content.querySelector(".wall-grid")!;
@@ -152,9 +186,9 @@ function renderWall(
 
     if (!item.release.cover_url) continue;
     const img = document.createElement("img");
-    img.className = "wall-cover";
+    img.className = `wall-cover${item.badge.css === "let-go" ? " wall-let-go" : ""}`;
     img.src = item.release.cover_url;
-    img.alt = `${item.release.artist} – ${item.release.title}`;
+    img.alt = `${item.release.artist} - ${item.release.title}`;
     img.loading = "lazy";
     img.addEventListener("click", () => navigate(`/record/${item.release.id}`));
     grid.appendChild(img);

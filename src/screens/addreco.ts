@@ -286,29 +286,27 @@ async function importOneLine(
     release_id: release.id, source: "manual", recommended_by: sourceChip,
   });
 
-  // Track
+  // Track (optional — may not find a Deezer match)
   const { data: track } = await supabase.from("tracks").insert({
     release_id: release.id, title: trackTitle, position: 1,
     deezer_track_id: deezerTrackId, is_first: true, cited_in_review: false,
   }).select("id").single();
 
-  if (!track) return;
-
   if (isEntryPoints) {
-    // Straight to journal as kept
     await supabase.from("entries").insert({
       release_id: release.id, status: "kept", decided_at: new Date().toISOString(),
     });
 
-    const randomDays = Math.floor(Math.random() * 90) + 1;
-    await supabase.from("picks").insert({
-      track_id: track.id, status: "kept", kept_at: new Date().toISOString(),
-      revisit_step: 2, // 30-day step
-      next_revisit_at: new Date(Date.now() + randomDays * 86_400_000).toISOString(),
-      favorite,
-    });
+    if (track) {
+      const randomDays = Math.floor(Math.random() * 90) + 1;
+      await supabase.from("picks").insert({
+        track_id: track.id, status: "kept", kept_at: new Date().toISOString(),
+        revisit_step: 2,
+        next_revisit_at: new Date(Date.now() + randomDays * 86_400_000).toISOString(),
+        favorite,
+      });
+    }
   } else {
-    // To the crate
     await supabase.from("entries").insert({
       release_id: release.id, status: "new", decided_at: new Date().toISOString(),
     });

@@ -17,6 +17,7 @@ import { auditCollectorData } from "./audit-collector-data.mjs";
 import {
   bandcampAlbumLinks, bandcampAlbumPage, latestStudioRelease, postUrls, publicUrl,
   qobuzAlbumCards, qobuzAlbumPage, reviewText, roughTradePicks, tinyDeskConcerts,
+  tsfAlbumCandidates, tsfEpisodes,
 } from "./source-parsers.mjs";
 
 let playwrightBrowser = null;
@@ -494,6 +495,25 @@ async function scrapeTinyDesk() {
   const concerts = tinyDeskConcerts(await fetchHTML(url), url);
   if (!concerts.length) throw Error("No current Tiny Desk concerts found on NPR");
   return concerts.slice(0, 10);
+}
+
+async function scrapeTSFJazz() {
+  const programmeUrl = "https://www.tsfjazz.com/jazzlive-album-souvenir";
+  const episodes = tsfEpisodes(await fetchHTML(programmeUrl), programmeUrl);
+  if (!episodes.length) throw Error("No episodes found in the TSFJazz Sunday archive");
+
+  const results = [];
+  for (const episode of episodes.slice(0, 4)) {
+    const candidates = tsfAlbumCandidates(await fetchHTML(episode.articleUrl));
+    for (const candidate of candidates) {
+      const deezerAlbum = await searchDeezer(candidate.artist, candidate.title, true);
+      if (!deezerAlbum) continue;
+      results.push({ ...episode, ...candidate, source: "tsfjazz", kind: "Deep cut", deezerAlbum });
+      break;
+    }
+  }
+  if (!results.length) throw Error("No episode recording could be confirmed as an album on Deezer");
+  return results;
 }
 
 async function scrapeNovaTunes() {
@@ -1040,7 +1060,17 @@ async function main() {
   }
 
   if (isEnabled("tsfjazz")) {
-    await markSourceChecked("tsfjazz", "The album souvenir programme archive could not be verified");
+    try {
+      for (const album of await scrapeTSFJazz()) {
+        const result = await processAlbum(album);
+        if (result.status === "inserted") totalInserted++;
+        else if (result.status === "existing") totalSkipped++;
+      }
+      await markSourceChecked("tsfjazz");
+    } catch (error) {
+      console.error(`  TSFJazz error: ${error.message}`);
+      await markSourceChecked("tsfjazz", error.message);
+    }
   }
 
   if (isEnabled("nova")) {

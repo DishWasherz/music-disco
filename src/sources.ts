@@ -94,7 +94,7 @@ export const SOURCES: SourceDef[] = [
     id: "tsfjazz",
     label: "TSF Jazz",
     description: "Jazzlive: album souvenir — one older album per week",
-    url: "https://www.tsfjazz.com",
+    url: "https://www.tsfjazz.com/jazzlive-album-souvenir",
     cadence: "Weekly",
     trial: false,
     color: "#1D3557",

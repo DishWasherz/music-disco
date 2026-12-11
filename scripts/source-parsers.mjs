@@ -138,3 +138,28 @@ export function reviewText(doc, artist, title) {
     ? [paragraphs[index - 1], p, paragraphs[index + 1]].filter(Boolean) : []));
   return (excerpt.length ? excerpt : matching.size ? [...matching] : paragraphs).join("\n\n").slice(0, 2600) || null;
 }
+
+export function tsfEpisodes(doc, programmeUrl) {
+  return doc.querySelectorAll(".last-episodes article.is-episode").flatMap((card) => {
+    const url = publicUrl(card.querySelector("a[href]")?.getAttribute("href"), programmeUrl, (host) => host === "www.tsfjazz.com");
+    const date = asDate(card.querySelector("time")?.getAttribute("datetime")?.split("/")[0]);
+    return url && date ? [{ articleUrl: url.href, date }] : [];
+  });
+}
+
+export function tsfAlbumCandidates(doc) {
+  const episode = doc.querySelector("article.is-episode.as-full");
+  if (!episode) return [];
+  const heading = episode.querySelector("h1")?.text.trim() || "";
+  const split = heading.match(/^(.+?)\s+(at\s+.+?)(?:\s*[-–—]\s*\d{4}|\s+\d{2}['’])?$/i);
+  const candidates = split
+    ? [{ artist: split[1], title: split[2].replace(/^at\s+/i, "At ") }]
+    : [];
+  for (const paragraph of episode.querySelectorAll(".is-field-text p")) {
+    const caption = paragraph.querySelector("em > strong");
+    if (!caption || !paragraph.structuredText.trim().startsWith(caption.text.trim())) continue;
+    const match = caption.text.trim().match(/^(.+?),\s+(Live\b.+?)\s*(?:\([^()]*\))?$/i);
+    if (match) candidates.push({ artist: match[1], title: match[2] });
+  }
+  return candidates;
+}

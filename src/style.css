@@ -108,6 +108,8 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 2px;
+  margin-inline: 0.25rem;
+  border-radius: 10px;
   background: none;
   border: none;
   color: rgba(255,255,255,0.5);
@@ -117,7 +119,12 @@ body {
   min-height: 44px;
   justify-content: center;
 }
-.nav-btn.active { color: var(--white); }
+.nav-btn[aria-current] {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--yellow);
+}
+.nav-btn[aria-current] .nav-label { font-weight: 700; }
+.nav-btn:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .nav-icon { font-size: 1.2rem; }
 .nav-label { font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
 

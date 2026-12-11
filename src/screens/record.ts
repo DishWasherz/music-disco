@@ -1,6 +1,6 @@
 import { uniqueAlbumTracks } from "../album-tracks";
 import { supabase } from "../supabase";
-import { navigate } from "../router";
+import { getActiveTab, navigate } from "../router";
 import * as player from "../player";
 import { bindPreviewButton, updatePreviewButtons } from "../preview-controls";
 import { renderDigDeeper } from "../digdeeper";
@@ -133,7 +133,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
 
   container.querySelector("#back-btn")!.addEventListener("click", () => {
     player.stop();
-    navigate("/crate");
+    navigate(getActiveTab());
   });
 
   container.querySelectorAll<HTMLButtonElement>(".tag").forEach((btn) => {

@@ -1,6 +1,6 @@
 import "./style.css";
 import { supabase } from "./supabase";
-import { route, navigate, start, clearRoutes } from "./router";
+import { route, navigate, start, clearRoutes, getActiveTab, getCurrentPath } from "./router";
 import { renderCrate } from "./screens/crate";
 import { renderRecord } from "./screens/record";
 import { renderOnDeck } from "./screens/ondeck";
@@ -46,24 +46,36 @@ function renderLogin() {
   );
 }
 
+function updateNav() {
+  const activeTab = getActiveTab();
+  const currentPath = getCurrentPath();
+  for (const button of app.querySelectorAll<HTMLButtonElement>(".nav-btn")) {
+    if (button.dataset.route === activeTab) {
+      button.setAttribute("aria-current", currentPath === activeTab ? "page" : "location");
+    } else {
+      button.removeAttribute("aria-current");
+    }
+  }
+}
+
 function renderApp(_session: Session) {
   app.innerHTML = `
     <div id="screen"></div>
-    <nav class="bottom-nav">
+    <nav class="bottom-nav" aria-label="Main navigation">
       <button class="nav-btn" data-route="/crate">
-        <span class="nav-icon">📦</span>
+        <span class="nav-icon" aria-hidden="true">📦</span>
         <span class="nav-label">Crate</span>
       </button>
       <button class="nav-btn" data-route="/on-deck">
-        <span class="nav-icon">🎧</span>
+        <span class="nav-icon" aria-hidden="true">🎧</span>
         <span class="nav-label">On deck</span>
       </button>
       <button class="nav-btn" data-route="/journal">
-        <span class="nav-icon">📓</span>
+        <span class="nav-icon" aria-hidden="true">📓</span>
         <span class="nav-label">Journal</span>
       </button>
       <button class="nav-btn" data-route="/add-reco">
-        <span class="nav-icon">➕</span>
+        <span class="nav-icon" aria-hidden="true">➕</span>
         <span class="nav-label">Add</span>
       </button>
     </nav>
@@ -71,15 +83,6 @@ function renderApp(_session: Session) {
 
   const screen = document.querySelector<HTMLDivElement>("#screen")!;
   clearRoutes();
-
-  // Nav highlighting
-  function updateNav() {
-    const hash = window.location.hash.slice(1) || "/crate";
-    document.querySelectorAll<HTMLButtonElement>(".nav-btn").forEach((btn) => {
-      const r = btn.dataset.route!;
-      btn.classList.toggle("active", hash.startsWith(r));
-    });
-  }
 
   document.querySelectorAll<HTMLButtonElement>(".nav-btn").forEach((btn) => {
     btn.addEventListener("click", () => navigate(btn.dataset.route!));

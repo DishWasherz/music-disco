@@ -1,5 +1,5 @@
 import { supabase } from "../supabase";
-import { navigate } from "../router";
+import { getActiveTab, navigate } from "../router";
 import { SOURCES, SOURCES_BY_ID, MANUAL_SOURCES } from "../sources";
 
 interface SourceRow {
@@ -146,7 +146,7 @@ export async function renderSources(container: HTMLElement) {
   `;
 
   container.querySelector("#sources-back")!.addEventListener("click", () => {
-    navigate("/crate");
+    navigate(getActiveTab());
   });
 
   const list = container.querySelector("#sources-list")!;

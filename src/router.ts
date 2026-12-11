@@ -12,13 +12,32 @@ export function clearRoutes() {
   routes.length = 0;
 }
 
+const tabs = new Set(["/crate", "/on-deck", "/journal", "/add-reco"]);
+
+export function getCurrentPath() {
+  return window.location.hash.slice(1) || "/crate";
+}
+
+export function getActiveTab() {
+  const path = getCurrentPath();
+  if (tabs.has(path)) return path;
+
+  const parentTab = window.history.state?.discoveriesTab;
+  return tabs.has(parentTab) ? parentTab as string : "/crate";
+}
+
 export function navigate(path: string) {
+  if (window.location.hash.slice(1) === path) return;
+  const parentTab = getActiveTab();
   window.location.hash = path;
+  if (!tabs.has(path)) {
+    window.history.replaceState({ ...window.history.state, discoveriesTab: parentTab }, "");
+  }
 }
 
 export function start() {
   const handleHash = () => {
-    const hash = window.location.hash.slice(1) || "/crate";
+    const hash = getCurrentPath();
     for (const r of routes) {
       const match = hash.match(r.pattern);
       if (match) {

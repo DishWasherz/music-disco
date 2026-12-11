@@ -138,11 +138,21 @@ async function loadAlbums(container: HTMLElement) {
   grid.innerHTML = '<p class="loading">Loading...</p>';
 
   const statuses = filters.kind === "new" ? ["new"] : ["new", "later"];
-  const { data: entries, error } = await supabase
+  let query = supabase
     .from("entries")
     .select("*, release:releases(*)")
-    .in("status", statuses)
-    .limit(500);
+    .in("status", statuses);
+
+  if (filters.search) {
+    query = query.or(
+      `artist.ilike.%${filters.search}%,title.ilike.%${filters.search}%`,
+      { referencedTable: "releases" }
+    );
+  }
+
+  const { data: entries, error } = await query
+    .order("decided_at", { ascending: false })
+    .limit(1000);
 
   if (error) {
     grid.innerHTML = `<p class="error">${error.message}</p>`;

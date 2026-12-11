@@ -7,6 +7,8 @@ interface Filters {
   genre: string | null;
   source: string | null;
   kind: "all" | "new" | "friends" | "dossiers";
+  sort: "newest" | "oldest";
+  search: string;
 }
 
 const STORAGE_KEY = "disco-crate-filters";
@@ -30,7 +32,7 @@ function loadFilters(): Filters {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) return JSON.parse(saved);
   } catch { /* ignore */ }
-  return { when: "recent", genre: null, source: null, kind: "all" };
+  return { when: "recent", genre: null, source: null, kind: "all", sort: "newest", search: "" };
 }
 
 function saveFilters(f: Filters) {
@@ -67,6 +69,10 @@ export async function renderCrate(container: HTMLElement) {
       <div class="filter-group" id="genre-filters"></div>
       <div class="filter-group" id="source-filters"></div>
     </div>
+    <div class="crate-search-sort">
+      <input type="text" id="crate-search" class="crate-search" placeholder="Search artist or album..." value="${filters.search}" />
+      <button class="sort-btn" id="sort-toggle">${filters.sort === "newest" ? "Newest" : "Oldest"}</button>
+    </div>
     <div class="active-filters" id="active-filters"></div>
     <div id="crate-grid" class="crate-grid"></div>
   `;
@@ -82,6 +88,27 @@ export async function renderCrate(container: HTMLElement) {
       saveFilters(filters);
       loadAlbums(container);
     });
+  });
+
+  // Search
+  let searchTimeout: ReturnType<typeof setTimeout>;
+  const searchInput = container.querySelector<HTMLInputElement>("#crate-search")!;
+  searchInput.addEventListener("input", () => {
+    clearTimeout(searchTimeout);
+    searchTimeout = setTimeout(() => {
+      filters.search = searchInput.value.trim();
+      saveFilters(filters);
+      loadAlbums(container);
+    }, 300);
+  });
+
+  // Sort toggle
+  container.querySelector("#sort-toggle")!.addEventListener("click", () => {
+    filters.sort = filters.sort === "newest" ? "oldest" : "newest";
+    const btn = container.querySelector<HTMLButtonElement>("#sort-toggle")!;
+    btn.textContent = filters.sort === "newest" ? "Newest" : "Oldest";
+    saveFilters(filters);
+    loadAlbums(container);
   });
 
   // Filter sheet toggle
@@ -175,6 +202,24 @@ async function loadAlbums(container: HTMLElement) {
       return ms.some((m) => m.source === filters.source);
     });
   }
+
+  // Text search
+  if (filters.search) {
+    const q = filters.search.toLowerCase();
+    filtered = filtered.filter((e) =>
+      e.release?.artist?.toLowerCase().includes(q) ||
+      e.release?.title?.toLowerCase().includes(q)
+    );
+  }
+
+  // Sort
+  filtered.sort((a, b) => {
+    const aDate = a.release?.created_at || "";
+    const bDate = b.release?.created_at || "";
+    return filters.sort === "newest"
+      ? bDate.localeCompare(aDate)
+      : aDate.localeCompare(bDate);
+  });
 
   renderFilterOptions(container, entries as Array<Entry & { release: Release }>, mentionsByRelease);
   renderActiveFilters(container);

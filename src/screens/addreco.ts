@@ -337,6 +337,11 @@ function renderScreenshotTab(tab: HTMLElement) {
     </div>
   `;
 
+  const sourceInput = tab.querySelector<HTMLInputElement>("#screenshot-source")!;
+  sourceInput.addEventListener("focus", () => {
+    setTimeout(() => sourceInput.scrollIntoView({ behavior: "smooth", block: "center" }), 300);
+  });
+
   const fileInput = tab.querySelector<HTMLInputElement>("#screenshot-input")!;
   const previews = tab.querySelector<HTMLDivElement>("#screenshot-previews")!;
   const extractBtn = tab.querySelector<HTMLButtonElement>("#screenshot-extract")!;

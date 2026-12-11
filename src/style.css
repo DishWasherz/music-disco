@@ -279,6 +279,37 @@ body {
 }
 .filter-chips .chip { min-height: 36px; font-size: 0.75rem; padding: 0.3rem 0.6rem; }
 
+/* search and sort */
+.crate-search-sort {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  align-items: center;
+}
+.crate-search {
+  flex: 1;
+  font-family: inherit;
+  font-size: 0.85rem;
+  padding: 0.4rem 0.75rem;
+  border: 2px solid rgba(20,17,15,0.12);
+  border-radius: 8px;
+  background: var(--white);
+  min-height: 36px;
+}
+.crate-search:focus { border-color: var(--cobalt); outline: none; }
+.sort-btn {
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.4rem 0.6rem;
+  border: 2px solid rgba(20,17,15,0.12);
+  border-radius: 8px;
+  background: var(--white);
+  cursor: pointer;
+  min-height: 36px;
+  white-space: nowrap;
+}
+
 /* active filter tags */
 .active-filters {
   display: flex;

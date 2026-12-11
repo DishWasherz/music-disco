@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
-    "node-html-parser": "^9.0.17"
+    "node-html-parser": "^9.0.17",
+    "playwright": "^1.66.0"
   }
 }

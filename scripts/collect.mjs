@@ -10,6 +10,43 @@
 import { parse } from "node-html-parser";
 import { createClient } from "@supabase/supabase-js";
 
+let playwrightBrowser = null;
+
+async function getPlaywrightPage() {
+  if (!playwrightBrowser) {
+    try {
+      const { chromium } = await import("playwright");
+      playwrightBrowser = await chromium.launch({ headless: true });
+    } catch {
+      return null;
+    }
+  }
+  return playwrightBrowser.newPage();
+}
+
+async function closePlaywright() {
+  if (playwrightBrowser) {
+    await playwrightBrowser.close();
+    playwrightBrowser = null;
+  }
+}
+
+async function fetchHTMLWithPlaywright(url) {
+  const page = await getPlaywrightPage();
+  if (!page) return null;
+  try {
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+    await page.waitForTimeout(2000);
+    const html = await page.content();
+    await page.close();
+    return parse(html);
+  } catch (e) {
+    console.warn(`  Playwright failed for ${url}: ${e.message}`);
+    try { await page.close(); } catch {}
+    return null;
+  }
+}
+
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 if (!SUPABASE_URL || !SUPABASE_KEY) {
@@ -190,9 +227,8 @@ const QOBUZ_URL_TYPES = [
 
 async function scrapeQobuzEditorPicks() {
   console.log("Fetching Qobuz editor picks...");
-  const doc = await fetchHTML(
-    "https://www.qobuz.com/fr-fr/magazine/section/news/editor-picks"
-  );
+  const url = "https://www.qobuz.com/fr-fr/magazine/section/news/editor-picks";
+  const doc = await fetchHTMLWithPlaywright(url) || await fetchHTML(url);
   const links = doc.querySelectorAll("a[href*='/magazine/story/']");
   const seen = new Set();
   const articles = [];
@@ -226,7 +262,7 @@ async function scrapeQobuzArticleAlbums(article) {
   await sleep(500);
   let doc;
   try {
-    doc = await fetchHTML(article.url);
+    doc = await fetchHTMLWithPlaywright(article.url) || await fetchHTML(article.url);
   } catch (e) {
     console.warn(`  Skipped article: ${e.message}`);
     return [];
@@ -248,13 +284,32 @@ async function scrapeQobuzArticleAlbums(article) {
     if (seen.has(albumQobuzId)) continue;
     seen.add(albumQobuzId);
 
-    const linkText = link.text?.trim() || "";
     const albumUrl = href.startsWith("http")
       ? href
       : `https://www.qobuz.com${href}`;
 
+    // Try to extract artist and title from the rendered card
+    const parent = link.closest("[class*='card'], [class*='album'], [class*='item']") || link.parentNode;
+    const artistEl = parent?.querySelector("[class*='artist'], [class*='subtitle']");
+    const titleEl = parent?.querySelector("[class*='title']:not([class*='artist'])");
+
+    let albumTitle = "";
+    let albumArtist = "";
+
+    if (titleEl?.text?.trim()) {
+      albumTitle = titleEl.text.trim();
+    }
+    if (artistEl?.text?.trim()) {
+      albumArtist = artistEl.text.trim();
+    }
+
+    // Fallback: use link text or slug
+    const linkText = link.text?.trim() || "";
+    if (!albumTitle) albumTitle = linkText || slugToWords(albumSlug);
+
     albums.push({
-      albumTitle: linkText || slugToWords(albumSlug),
+      albumTitle,
+      albumArtist,
       qobuzUrl: albumUrl,
       slug: albumSlug,
       source: "qobuz",
@@ -269,9 +324,8 @@ async function scrapeQobuzArticleAlbums(article) {
 
 async function scrapeQobuzGrandsAngles() {
   console.log("Fetching Qobuz Grands Angles...");
-  const doc = await fetchHTML(
-    "https://www.qobuz.com/fr-fr/magazine/section/panoramas"
-  );
+  const url = "https://www.qobuz.com/fr-fr/magazine/section/panoramas";
+  const doc = await fetchHTMLWithPlaywright(url) || await fetchHTML(url);
   const links = doc.querySelectorAll("a[href*='/magazine/story/']");
   const seen = new Set();
   const dossiers = [];
@@ -312,9 +366,8 @@ async function scrapeQobuzGrandsAngles() {
 
 async function scrapeQobuzInterviews() {
   console.log("Fetching Qobuz Interviews...");
-  const doc = await fetchHTML(
-    "https://www.qobuz.com/fr-fr/magazine/section/interviews"
-  );
+  const url = "https://www.qobuz.com/fr-fr/magazine/section/interviews";
+  const doc = await fetchHTMLWithPlaywright(url) || await fetchHTML(url);
   const links = doc.querySelectorAll("a[href*='/magazine/story/']");
   const seen = new Set();
   const interviews = [];
@@ -1208,19 +1261,26 @@ async function main() {
 
         for (const ref of albumRefs) {
           try {
-            const searchTerms = slugToWords(ref.slug);
-            const deezer = await searchDeezer(
-              searchTerms.split(" ").slice(-2).join(" "),
-              searchTerms.split(" ").slice(0, -2).join(" ")
-            );
+            // Prefer artist/title from rendered page, fall back to slug
+            let deezer = null;
+            if (ref.albumArtist) {
+              deezer = await searchDeezer(ref.albumArtist, ref.albumTitle);
+            }
+            if (!deezer) {
+              const searchTerms = slugToWords(ref.slug);
+              deezer = await searchDeezer(
+                searchTerms.split(" ").slice(-2).join(" "),
+                searchTerms.split(" ").slice(0, -2).join(" ")
+              );
+            }
 
             const deezerAlt =
-              !deezer && ref.albumTitle && ref.albumTitle !== searchTerms
+              !deezer && ref.albumTitle
                 ? await searchDeezer("", ref.albumTitle)
                 : null;
 
             const d = deezer || deezerAlt;
-            const artist = d?.artist?.name || "";
+            const artist = d?.artist?.name || ref.albumArtist || "";
             const title = d?.title || ref.albumTitle;
 
             if (!artist && !title) continue;
@@ -1569,12 +1629,15 @@ async function main() {
     }
   }
 
+  await closePlaywright();
+
   console.log(`\n=== Done ===`);
   console.log(`  Inserted: ${totalInserted}`);
   console.log(`  Existing/skipped: ${totalSkipped}`);
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
+  await closePlaywright();
   console.error(err);
   process.exit(1);
 });

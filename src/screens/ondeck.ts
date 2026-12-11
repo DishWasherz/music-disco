@@ -130,6 +130,7 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
     li.dataset.releaseId = r.id;
 
     li.innerHTML = `
+      <div class="da-drag-handle" aria-label="Drag to reorder">⠿</div>
       <div class="da-header" role="button" data-nav-release="${r.id}">
         <div class="da-cover">
           ${r.cover_url ? `<img src="${r.cover_url}" alt="" loading="lazy" />` : '<div class="no-cover small"></div>'}
@@ -184,6 +185,92 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
 
     list.appendChild(li);
   }
+
+  // Touch drag-and-drop reordering
+  setupDragReorder(list, albums);
+}
+
+function setupDragReorder(list: Element, albums: DeckAlbum[]) {
+  let dragItem: HTMLElement | null = null;
+  let dragOffsetY = 0;
+  let placeholder: HTMLElement | null = null;
+
+  list.querySelectorAll<HTMLElement>(".da-drag-handle").forEach((handle) => {
+    handle.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      dragItem = handle.closest(".deck-album") as HTMLElement;
+      if (!dragItem) return;
+
+      const touch = e.touches[0];
+      const rect = dragItem.getBoundingClientRect();
+      dragOffsetY = touch.clientY - rect.top;
+
+      placeholder = document.createElement("li");
+      placeholder.className = "deck-album-placeholder";
+      placeholder.style.height = `${rect.height}px`;
+      dragItem.parentNode!.insertBefore(placeholder, dragItem);
+
+      dragItem.classList.add("da-dragging");
+      dragItem.style.position = "fixed";
+      dragItem.style.left = `${rect.left}px`;
+      dragItem.style.width = `${rect.width}px`;
+      dragItem.style.top = `${touch.clientY - dragOffsetY}px`;
+      dragItem.style.zIndex = "300";
+    }, { passive: false });
+  });
+
+  list.addEventListener("touchmove", (e) => {
+    if (!dragItem || !placeholder) return;
+    e.preventDefault();
+    const touch = (e as TouchEvent).touches[0];
+    dragItem.style.top = `${touch.clientY - dragOffsetY}px`;
+
+    // Find which item we're over
+    const items = [...list.querySelectorAll<HTMLElement>(".deck-album:not(.da-dragging), .deck-album-placeholder")];
+    for (const item of items) {
+      const rect = item.getBoundingClientRect();
+      const midY = rect.top + rect.height / 2;
+      if (touch.clientY < midY && item !== placeholder) {
+        list.insertBefore(placeholder, item);
+        break;
+      }
+      if (item === items[items.length - 1] && touch.clientY >= midY) {
+        list.appendChild(placeholder);
+      }
+    }
+  }, { passive: false });
+
+  list.addEventListener("touchend", async () => {
+    if (!dragItem || !placeholder) return;
+
+    dragItem.classList.remove("da-dragging");
+    dragItem.style.position = "";
+    dragItem.style.left = "";
+    dragItem.style.width = "";
+    dragItem.style.top = "";
+    dragItem.style.zIndex = "";
+
+    list.insertBefore(dragItem, placeholder);
+    placeholder.remove();
+
+    // Persist new order: update decided_at to match visual order
+    const orderedIds = [...list.querySelectorAll<HTMLElement>(".deck-album")]
+      .map((el) => el.dataset.releaseId)
+      .filter(Boolean) as string[];
+
+    const baseTime = Date.now();
+    for (let i = 0; i < orderedIds.length; i++) {
+      const album = albums.find((a) => a.release.id === orderedIds[i]);
+      if (album) {
+        await supabase.from("entries").update({
+          decided_at: new Date(baseTime + i * 1000).toISOString(),
+        }).eq("id", album.entry.id);
+      }
+    }
+
+    dragItem = null;
+    placeholder = null;
+  });
 }
 
 function showTrackPicker(container: HTMLElement, album: DeckAlbum) {

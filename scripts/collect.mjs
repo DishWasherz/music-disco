@@ -831,8 +831,47 @@ async function scrapePAM() {
 }
 
 async function scrapeNovaTunes() {
-  console.log("  TODO: Nova Tunes collector not yet implemented");
-  return [];
+  console.log("Checking for new Nova Tunes volumes...");
+  const NOVA_ARTIST_ID = 6194228;
+
+  const res = await fetch(`https://api.deezer.com/artist/${NOVA_ARTIST_ID}/albums?limit=100`);
+  const data = await res.json();
+  const volumes = (data.data || [])
+    .filter((a) => /^Nova Tunes \d+\.\d+$/i.test(a.title));
+
+  // Check which ones we already have
+  const deezerIds = volumes.map((v) => v.id);
+  const { data: existing } = await supabase
+    .from("releases")
+    .select("deezer_album_id")
+    .in("deezer_album_id", deezerIds);
+  const existingIds = new Set((existing || []).map((r) => r.deezer_album_id));
+
+  const newVolumes = volumes.filter((v) => !existingIds.has(v.id));
+  console.log(`  ${newVolumes.length} new volumes (of ${volumes.length} total)`);
+
+  // For each new volume, fetch full details and ALL tracks
+  const results = [];
+  for (const vol of newVolumes) {
+    await sleep(300);
+    const albumRes = await fetch(`https://api.deezer.com/album/${vol.id}`);
+    const albumData = await albumRes.json();
+
+    await sleep(200);
+    const tracksRes = await fetch(`https://api.deezer.com/album/${vol.id}/tracks?limit=100`);
+    const tracksData = await tracksRes.json();
+    const tracks = tracksData.data || [];
+
+    results.push({
+      artist: "Nova Tunes",
+      title: vol.title,
+      coverUrl: albumData.cover_xl || albumData.cover_big,
+      deezerAlbumId: vol.id,
+      allTracks: tracks,
+    });
+  }
+
+  return results;
 }
 
 // --------------- Deezer ---------------
@@ -1483,8 +1522,51 @@ async function main() {
 
   if (isEnabled("nova")) {
     console.log("\n--- Nova Tunes ---");
-    await scrapeNovaTunes();
-    await markSourceChecked("nova", "Not yet implemented");
+    try {
+      const novaVolumes = await scrapeNovaTunes();
+
+      for (const vol of novaVolumes) {
+        const { data: release, error } = await supabase.from("releases").insert({
+          artist: vol.artist,
+          title: vol.title,
+          cover_url: vol.coverUrl,
+          deezer_album_id: vol.deezerAlbumId,
+        }).select("id").single();
+
+        if (error) { console.error(`  Insert error: ${error.message}`); continue; }
+
+        await supabase.from("mentions").insert({
+          release_id: release.id,
+          source: "nova",
+          kind: "Compilation",
+        });
+
+        // Insert ALL tracks (every track is a track to try)
+        const toInsert = vol.allTracks.map((t, j) => ({
+          release_id: release.id,
+          title: `${t.artist?.name || "?"} – ${t.title}`,
+          position: t.track_position,
+          deezer_track_id: t.id,
+          preview_url: t.preview || null,
+          is_first: j === 0,
+          cited_in_review: false,
+        }));
+        if (toInsert.length) await supabase.from("tracks").insert(toInsert);
+
+        await supabase.from("entries").insert({
+          release_id: release.id,
+          status: "new",
+        });
+
+        totalInserted++;
+        console.log(`  ✓ ${vol.title} (${vol.allTracks.length} tracks)`);
+      }
+
+      await markSourceChecked("nova");
+    } catch (e) {
+      console.error(`  Nova error: ${e.message}`);
+      await markSourceChecked("nova", e.message);
+    }
   }
 
   console.log(`\n=== Done ===`);

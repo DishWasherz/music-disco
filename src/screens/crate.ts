@@ -28,11 +28,12 @@ const GENRE_COLORS: Record<string, string> = {
 };
 
 function loadFilters(): Filters {
+  const defaults: Filters = { when: "recent", genre: null, source: null, kind: "all", sort: "newest", search: "" };
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return JSON.parse(saved);
+    if (saved) return { ...defaults, ...JSON.parse(saved) };
   } catch { /* ignore */ }
-  return { when: "recent", genre: null, source: null, kind: "all", sort: "newest", search: "" };
+  return defaults;
 }
 
 function saveFilters(f: Filters) {
@@ -40,6 +41,7 @@ function saveFilters(f: Filters) {
 }
 
 let filters = loadFilters();
+filters.search = "";
 
 export async function renderCrate(container: HTMLElement) {
   container.innerHTML = `

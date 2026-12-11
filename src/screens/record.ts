@@ -1,3 +1,4 @@
+import { uniqueAlbumTracks } from "../album-tracks";
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import * as player from "../player";
@@ -45,7 +46,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
   }
 
   const r = release as Release;
-  const trackList = (tracks || []) as Track[];
+  const trackList = uniqueAlbumTracks((tracks || []) as Track[]);
   const mentionList = dedupeMentions((mentions || []) as Mention[]);
   const e = entry as Entry | null;
 

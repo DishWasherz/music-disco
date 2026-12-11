@@ -1,3 +1,4 @@
+import { uniqueAlbumTracks } from "../album-tracks";
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import * as player from "../player";
@@ -58,7 +59,7 @@ export async function renderOnDeck(container: HTMLElement) {
     albums.push({
       entry: e as Entry,
       release,
-      tracks: (tracks || []) as Track[],
+      tracks: uniqueAlbumTracks((tracks || []) as Track[]),
       mentions: (mentions || []) as Mention[],
       notes: (notes || []) as Note[],
     });

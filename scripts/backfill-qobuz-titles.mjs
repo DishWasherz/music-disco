@@ -128,21 +128,22 @@ async function processReleases(browser, releases) {
       const newArtist = info.artist || r.artist;
       const newTitle = info.title || r.title;
 
-      if (!newArtist || newArtist === r.artist && r.cover_url) {
-        console.log(`  No improvement found`);
-        failed++;
-        continue;
-      }
-
-      // Search Deezer with the real artist/title
+      // Search Deezer with the best artist/title we have
       const deezer = await searchDeezer(newArtist, newTitle);
+      // Also try original if Playwright gave different results
+      const deezerAlt = !deezer && (newArtist !== r.artist || newTitle !== r.title)
+        ? await searchDeezer(r.artist, r.title)
+        : null;
+      const dz = deezer || deezerAlt;
+
       const updates = {};
 
       if (newArtist && newArtist !== r.artist) updates.artist = newArtist;
       if (newTitle && newTitle !== r.title) updates.title = newTitle;
-      if (deezer?.cover_xl && !r.cover_url) updates.cover_url = deezer.cover_xl;
-      else if (deezer?.cover_big && !r.cover_url) updates.cover_url = deezer.cover_big;
-      if (deezer?.id && !r.deezer_album_id) updates.deezer_album_id = deezer.id;
+      if (!r.cover_url && (dz?.cover_xl || dz?.cover_big)) {
+        updates.cover_url = dz.cover_xl || dz.cover_big;
+      }
+      if (!r.deezer_album_id && dz?.id) updates.deezer_album_id = dz.id;
 
       if (Object.keys(updates).length) {
         await supabase.from("releases").update(updates).eq("id", r.id);

@@ -289,7 +289,7 @@ body {
 .crate-search {
   flex: 1;
   font-family: inherit;
-  font-size: 0.85rem;
+  font-size: 1rem;
   padding: 0.4rem 0.75rem;
   border: 2px solid rgba(20,17,15,0.12);
   border-radius: 8px;
@@ -837,7 +837,7 @@ body {
 .reco-input {
   width: 100%;
   font-family: inherit;
-  font-size: 0.95rem;
+  font-size: 1rem;
   padding: 0.65rem 0.75rem;
   border: 2px solid rgba(20,17,15,0.15);
   border-radius: 8px;

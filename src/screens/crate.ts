@@ -166,7 +166,7 @@ async function loadAlbums(container: HTMLElement) {
   const statuses = filters.kind === "new" ? ["new"] : ["new", "later"];
   let query = supabase
     .from("entries")
-    .select("*, release:releases(*)")
+    .select("*, release:releases(*, mentions(*))")
     .in("status", statuses);
 
   if (filters.search) {
@@ -191,21 +191,13 @@ async function loadAlbums(container: HTMLElement) {
     return;
   }
 
-  const releaseIds = entries
-    .map((e: any) => e.release?.id)
-    .filter(Boolean) as string[];
+  const mentionsByRelease = new Map<string, Mention[]>(
+    entries.map((entry) => [entry.release_id, entry.release?.mentions || []]),
+  );
 
-  const { data: mentions } = releaseIds.length
-    ? await supabase.from("mentions").select("*").in("release_id", releaseIds)
-    : { data: [] };
-
-  const mentionsByRelease = new Map<string, Mention[]>();
-  for (const m of (mentions || []) as Mention[]) {
-    if (!mentionsByRelease.has(m.release_id)) mentionsByRelease.set(m.release_id, []);
-    mentionsByRelease.get(m.release_id)!.push(m);
-  }
-
-  const cutoff = new Date(Date.now() - FOUR_WEEKS_MS).toISOString();
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - FOUR_WEEKS_MS).toISOString().slice(0, 10);
+  const today = now.toISOString().slice(0, 10);
 
   let filtered = entries as Array<Entry & { release: Release }>;
 
@@ -216,7 +208,7 @@ async function loadAlbums(container: HTMLElement) {
       const d = m.published_on || "";
       return d > latest ? d : latest;
     }, "");
-    const isRecent = latestMention >= cutoff.slice(0, 10) || e.release?.created_at >= cutoff;
+    const isRecent = latestMention >= cutoff && latestMention <= today;
     return filters.when === "recent" ? isRecent : !isRecent;
   });
 

@@ -9,6 +9,10 @@
 
 import { parse } from "node-html-parser";
 import { createClient } from "@supabase/supabase-js";
+import { asDate, publicationDate } from "./mention-dates.mjs";
+import { findMatchingRelease, readRows, releaseKey } from "../src/release-matching.mjs";
+import { classifyGenres, isGenreExempt, qobuzGenres } from "./genres.mjs";
+import { auditCollectorData } from "./audit-collector-data.mjs";
 
 let playwrightBrowser = null;
 
@@ -16,7 +20,10 @@ async function getPlaywrightPage() {
   if (!playwrightBrowser) {
     try {
       const { chromium } = await import("playwright");
-      playwrightBrowser = await chromium.launch({ headless: true });
+      playwrightBrowser = await chromium.launch({
+        headless: true,
+        executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
+      });
     } catch {
       return null;
     }
@@ -71,6 +78,7 @@ const TELERAMA_GRADES = ["4t", "3t"];
 
 async function fetchHTML(url) {
   const res = await fetch(url, {
+    signal: AbortSignal.timeout(12000),
     headers: { "User-Agent": "music-disco-collector/1.0" },
   });
   if (!res.ok) throw new Error(`${res.status} fetching ${url}`);
@@ -79,6 +87,7 @@ async function fetchHTML(url) {
 
 async function fetchText(url) {
   const res = await fetch(url, {
+    signal: AbortSignal.timeout(12000),
     headers: { "User-Agent": "music-disco-collector/1.0" },
   });
   if (!res.ok) throw new Error(`${res.status} fetching ${url}`);
@@ -86,7 +95,7 @@ async function fetchText(url) {
 }
 
 async function fetchJSON(url) {
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
   if (!res.ok) throw new Error(`${res.status} fetching ${url}`);
   return res.json();
 }
@@ -197,7 +206,7 @@ The "tracks" array should list any specific track names mentioned in the review 
   }
 }
 
-async function scrapeTeleramaArticleText(articleUrl) {
+async function scrapeTeleramaReview(articleUrl) {
   if (!articleUrl) return null;
   await sleep(500);
 
@@ -209,7 +218,7 @@ async function scrapeTeleramaArticleText(articleUrl) {
     const bodyText = paragraphs.map((p) => p.text?.trim()).filter(Boolean).slice(0, 5).join(" ");
 
     const fullText = [title, intro, bodyText].filter(Boolean).join("\n\n");
-    return fullText.length > 50 ? fullText : null;
+    return { text: fullText.length > 50 ? fullText : null, date: publicationDate(doc, articleUrl) };
   } catch (e) {
     console.warn(`  Could not scrape Télérama article: ${e.message}`);
     return null;
@@ -271,6 +280,7 @@ async function scrapeQobuzArticleAlbums(article) {
   const albumLinks = doc.querySelectorAll("a[href*='/fr-fr/album/']");
   const albums = [];
   const seen = new Set();
+  const date = publicationDate(doc, article.url) || article.date;
 
   for (const link of albumLinks) {
     const href = link.getAttribute("href");
@@ -315,7 +325,7 @@ async function scrapeQobuzArticleAlbums(article) {
       source: "qobuz",
       kind: article.kind,
       articleUrl: article.url,
-      date: article.date,
+      date,
     });
   }
 
@@ -415,7 +425,7 @@ async function scrapeQobuzInterviews() {
           source: "qobuz_interview",
           kind: "Interview",
           articleUrl: interview.url,
-          date: interview.date,
+          date: publicationDate(doc, interview.url) || interview.date,
         });
         break; // first album link = the artist's latest
       }
@@ -790,7 +800,7 @@ async function scrapeTinyDesk() {
       source: "tiny_desk",
       kind: "Tiny Desk Concert",
       articleUrl: link,
-      date: pubDate ? new Date(pubDate).toISOString().slice(0, 10) : null,
+      date: asDate(pubDate),
     });
   }
 
@@ -920,6 +930,7 @@ async function scrapeNovaTunes() {
       title: vol.title,
       coverUrl: albumData.cover_xl || albumData.cover_big,
       deezerAlbumId: vol.id,
+      date: asDate(albumData.release_date),
       allTracks: tracks,
     });
   }
@@ -947,16 +958,8 @@ async function searchDeezer(artist, title) {
 
   if (!artist) return data.data[0];
 
-  const normArtist = normalize(artist);
-  const best =
-    data.data.find((d) => normalize(d.artist?.name || "") === normArtist) ||
-    data.data[0];
-
-  if (normalize(best.artist?.name || "") !== normArtist) {
-    return null;
-  }
-
-  return best;
+  const key = releaseKey(artist, title);
+  return data.data.find((album) => key && releaseKey(album.artist?.name || "", album.title) === key) || null;
 }
 
 async function searchDeezerArtistTopAlbum(artist) {
@@ -983,6 +986,32 @@ async function searchDeezerArtistTopAlbum(artist) {
   }
 }
 
+const deezerAlbums = new Map();
+
+async function deezerAlbumDetails(id) {
+  if (!id) return null;
+  if (!deezerAlbums.has(id)) {
+    deezerAlbums.set(id, fetchJSON(`https://api.deezer.com/album/${id}`).catch(() => null));
+  }
+  return deezerAlbums.get(id);
+}
+
+async function resolveGenre(source, qobuzUrl, deezerId, knownGenre) {
+  if (isGenreExempt(source)) return { genre: knownGenre || null, droppedGenre: null };
+  if (knownGenre) return { genre: knownGenre, droppedGenre: null };
+
+  if (qobuzUrl) {
+    try {
+      const doc = await fetchHTML(qobuzUrl);
+      const result = classifyGenres(qobuzGenres(doc));
+      if (result.genre || result.droppedGenre) return result;
+    } catch { /* Use Deezer when Qobuz metadata is unavailable. */ }
+  }
+
+  const album = await deezerAlbumDetails(deezerId);
+  return classifyGenres(album?.genres?.data?.map((genre) => genre.name) || []);
+}
+
 async function getDeezerTracks(albumId) {
   await sleep(200);
   const data = await fetchJSON(
@@ -992,29 +1021,6 @@ async function getDeezerTracks(albumId) {
 }
 
 // --------------- insert helpers ---------------
-
-async function findExistingRelease(deezer, artist, title) {
-  if (deezer) {
-    const { data } = await supabase
-      .from("releases")
-      .select("id")
-      .eq("deezer_album_id", deezer.id)
-      .maybeSingle();
-    if (data) return data;
-  }
-
-  if (artist && title) {
-    const { data } = await supabase
-      .from("releases")
-      .select("id")
-      .ilike("artist", artist)
-      .ilike("title", title)
-      .maybeSingle();
-    if (data) return data;
-  }
-
-  return null;
-}
 
 async function insertRelease({ artist, title, coverUrl, genre, deezerAlbumId, qobuzUrl }) {
   const { data, error } = await supabase
@@ -1037,8 +1043,36 @@ async function insertRelease({ artist, title, coverUrl, genre, deezerAlbumId, qo
   return data;
 }
 
-async function insertMention(releaseId, { source, kind, grade, url, summary, dossier_id }) {
-  await supabase.from("mentions").insert({
+async function findMention(releaseId, source, url) {
+  const query = supabase.from("mentions").select("id")
+    .eq("release_id", releaseId).eq("source", source);
+  const { data, error } = await (url ? query.eq("url", url) : query.is("url", null))
+    .limit(1).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+const publicationDates = new Map();
+
+async function resolvePublicationDate(source, url, date) {
+  if (date || !url) return date || null;
+  if (!publicationDates.has(url)) {
+    publicationDates.set(url, (async () => {
+      const fromUrl = publicationDate(null, url);
+      const html = await fetchHTML(url).catch(() => null);
+      const fromPage = publicationDate(html);
+      if (fromPage || fromUrl || !source.startsWith("qobuz")) return fromPage || fromUrl;
+      const rendered = await fetchHTMLWithPlaywright(url).catch(() => null);
+      return publicationDate(rendered);
+    })());
+  }
+  return publicationDates.get(url);
+}
+
+async function insertMention(releaseId, { source, kind, grade, url, summary, dossier_id, date }) {
+  if (await findMention(releaseId, source, url)) return;
+
+  const { error } = await supabase.from("mentions").insert({
     release_id: releaseId,
     dossier_id: dossier_id || null,
     source,
@@ -1046,7 +1080,9 @@ async function insertMention(releaseId, { source, kind, grade, url, summary, dos
     grade: grade || null,
     url: url || null,
     summary: summary || null,
+    published_on: await resolvePublicationDate(source, url, date),
   });
+  if (error && error.code !== "23505") throw error;
 }
 
 async function insertTracksFromDeezer(releaseId, deezerAlbumId, citedTrackNames = []) {
@@ -1105,7 +1141,7 @@ async function markCitedTracks(releaseId, citedTrackNames) {
 
 // --------------- generic album processor ---------------
 
-async function processAlbum({ artist, title, source, kind, grade, articleUrl, qobuzUrl, genre, noGenreFilter, dossier_id, searchHint }) {
+async function processAlbum({ artist, title, source, kind, grade, articleUrl, qobuzUrl, genre, dossier_id, searchHint, date }) {
   if (!artist && !title) return { status: "skip" };
 
   // Use searchHint for Deezer search when artist is empty (e.g. from slug)
@@ -1121,9 +1157,12 @@ async function processAlbum({ artist, title, source, kind, grade, articleUrl, qo
 
   if (!resolvedArtist) return { status: "skip" };
 
-  const existing = await findExistingRelease(deezer, resolvedArtist, resolvedTitle);
+  const genreResult = await resolveGenre(source, qobuzUrl, deezer?.id, genre);
+  if (genreResult.droppedGenre) return { status: "skip" };
+
+  const existing = await findMatchingRelease(supabase, deezer?.id, resolvedArtist, resolvedTitle);
   if (existing) {
-    await insertMention(existing.id, { source, kind, grade, url: articleUrl, dossier_id });
+    await insertMention(existing.id, { source, kind, grade, url: articleUrl, dossier_id, date });
     return { status: "existing" };
   }
 
@@ -1131,13 +1170,13 @@ async function processAlbum({ artist, title, source, kind, grade, articleUrl, qo
     artist: resolvedArtist,
     title: resolvedTitle,
     coverUrl: deezer?.cover_xl || deezer?.cover_big,
-    genre: genre || null,
+    genre: genreResult.genre,
     deezerAlbumId: deezer?.id,
     qobuzUrl: qobuzUrl || null,
   });
   if (!release) return { status: "error" };
 
-  await insertMention(release.id, { source, kind, grade, url: articleUrl, dossier_id });
+  await insertMention(release.id, { source, kind, grade, url: articleUrl, dossier_id, date });
 
   if (deezer) await insertTracksFromDeezer(release.id, deezer.id);
 
@@ -1151,13 +1190,13 @@ async function processAlbum({ artist, title, source, kind, grade, articleUrl, qo
 }
 
 // For sources like Tiny Desk where we need the artist's latest album
-async function processArtistLatestAlbum({ artist, source, kind, articleUrl }) {
+async function processArtistLatestAlbum({ artist, source, kind, articleUrl, date }) {
   if (!artist) return { status: "skip" };
 
   const deezerAlbum = await searchDeezerArtistTopAlbum(artist);
   if (!deezerAlbum) {
     // Create a stub release with just the artist name
-    return processAlbum({ artist, title: `${artist} (latest)`, source, kind, articleUrl, noGenreFilter: true });
+    return processAlbum({ artist, title: `${artist} (latest)`, source, kind, articleUrl, date });
   }
 
   return processAlbum({
@@ -1166,7 +1205,7 @@ async function processArtistLatestAlbum({ artist, source, kind, articleUrl }) {
     source,
     kind,
     articleUrl,
-    noGenreFilter: true,
+    date,
   });
 }
 
@@ -1188,16 +1227,15 @@ async function main() {
 
       for (const album of teleramaAlbums) {
         const deezer = await searchDeezer(album.artist, album.title);
-        const existing = await findExistingRelease(deezer, album.artist, album.title);
+        const existing = await findMatchingRelease(supabase, deezer?.id, album.artist, album.title);
 
-        let summaryResult = null;
-        if (OPENAI_API_KEY && album.articleUrl) {
-          const articleText = await scrapeTeleramaArticleText(album.articleUrl);
-          if (articleText) {
-            summaryResult = await summarizeWithOpenAI(articleText, album.artist, album.title);
-          }
+        if (existing && await findMention(existing.id, "telerama", album.articleUrl)) {
+          totalSkipped++;
+          continue;
         }
 
+        const review = await scrapeTeleramaReview(album.articleUrl);
+        const summaryResult = await summarizeWithOpenAI(review?.text, album.artist, album.title);
         if (existing) {
           await insertMention(existing.id, {
             source: "telerama",
@@ -1205,6 +1243,7 @@ async function main() {
             grade: album.grade,
             url: album.articleUrl,
             summary: summaryResult?.summary,
+            date: review?.date,
           });
           if (summaryResult?.tracks?.length) {
             await markCitedTracks(existing.id, summaryResult.tracks);
@@ -1228,6 +1267,7 @@ async function main() {
           grade: album.grade,
           url: album.articleUrl,
           summary: summaryResult?.summary,
+          date: review?.date,
         });
 
         if (deezer) {
@@ -1285,12 +1325,15 @@ async function main() {
 
             if (!artist && !title) continue;
 
-            const existing = await findExistingRelease(d, artist, title);
+            const genreResult = await resolveGenre("qobuz", ref.qobuzUrl, d?.id);
+            if (genreResult.droppedGenre) continue;
+            const existing = await findMatchingRelease(supabase, d?.id, artist, title);
             if (existing) {
               await insertMention(existing.id, {
                 source: "qobuz",
                 kind: ref.kind,
                 url: ref.articleUrl,
+                date: ref.date,
               });
               totalSkipped++;
               continue;
@@ -1302,6 +1345,7 @@ async function main() {
               artist,
               title,
               coverUrl: d?.cover_xl || d?.cover_big,
+              genre: genreResult.genre,
               deezerAlbumId: d?.id,
               qobuzUrl: ref.qobuzUrl,
             });
@@ -1311,6 +1355,7 @@ async function main() {
               source: "qobuz",
               kind: ref.kind,
               url: ref.articleUrl,
+              date: ref.date,
             });
 
             if (d) await insertTracksFromDeezer(release.id, d.id);
@@ -1385,7 +1430,8 @@ async function main() {
               title: linkText || slugToWords(albumSlug),
               source: "qobuz",
               kind: "Grands Angles",
-              url: d.url,
+              articleUrl: d.url,
+              date: publicationDate(dossierDoc, d.url),
               qobuzUrl,
               dossier_id: newDossier.id,
               searchHint: slugToWords(albumSlug),
@@ -1417,6 +1463,7 @@ async function main() {
           source: "qobuz_interview",
           kind: ref.kind,
           articleUrl: ref.articleUrl,
+          date: ref.date,
           qobuzUrl: ref.qobuzUrl,
         });
         if (result.status === "inserted") totalInserted++;
@@ -1533,6 +1580,7 @@ async function main() {
           source: "tiny_desk",
           kind: concert.kind,
           articleUrl: concert.articleUrl,
+          date: concert.date,
         });
         if (result.status === "inserted") totalInserted++;
         else if (result.status === "existing") totalSkipped++;
@@ -1595,10 +1643,10 @@ async function main() {
 
         if (error) { console.error(`  Insert error: ${error.message}`); continue; }
 
-        await supabase.from("mentions").insert({
-          release_id: release.id,
+        await insertMention(release.id, {
           source: "nova",
           kind: "Compilation",
+          date: vol.date,
         });
 
         // Insert ALL tracks (every track is a track to try)
@@ -1636,7 +1684,24 @@ async function main() {
   console.log(`  Existing/skipped: ${totalSkipped}`);
 }
 
-main().catch(async (err) => {
+async function run() {
+  const backfill = process.argv.includes("--backfill-mention-dates");
+  if (backfill || process.argv.includes("--audit")) {
+    try {
+      await auditCollectorData({
+        supabase, readRows, resolvePublicationDate, deezerAlbumDetails, resolveGenre,
+        tinyDeskDates: async () => new Map((await scrapeTinyDesk()).map((item) => [item.articleUrl, item.date])),
+        backfill,
+      });
+    } finally {
+      await closePlaywright();
+    }
+    return;
+  }
+  await main();
+}
+
+run().catch(async (err) => {
   await closePlaywright();
   console.error(err);
   process.exit(1);

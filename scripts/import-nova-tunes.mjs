@@ -6,6 +6,7 @@
  * Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
  */
 import { createClient } from "@supabase/supabase-js";
+import { asDate } from "./mention-dates.mjs";
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -78,6 +79,7 @@ async function main() {
       release_id: release.id,
       source: "nova",
       kind: "Compilation",
+      published_on: asDate(albumData.release_date),
     });
 
     // Fetch ALL tracks (not just 3 — the brief says every track is a track to try)

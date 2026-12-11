@@ -1,3 +1,5 @@
+import { releaseKey } from "./release-matching.mjs";
+
 function jsonp<T>(url: string): Promise<T | null> {
   return new Promise((resolve) => {
     const cbName = `_dz_${Date.now()}_${Math.random().toString(36).slice(2)}`;
@@ -39,9 +41,8 @@ export async function searchAlbum(artist: string, title: string): Promise<Deezer
   );
   if (!data?.data?.length) return null;
 
-  const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9 ]/g, "").trim();
-  const normArtist = norm(artist);
-  return data.data.find((d) => norm(d.artist?.name || "") === normArtist) || data.data[0];
+  const key = releaseKey(artist, title);
+  return data.data.find((album) => key && releaseKey(album.artist?.name || "", album.title) === key) || null;
 }
 
 export async function searchTrack(artist: string, track: string): Promise<DeezerTrackResult | null> {
@@ -51,7 +52,6 @@ export async function searchTrack(artist: string, track: string): Promise<Deezer
   );
   if (!data?.data?.length) return null;
 
-  const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9 ]/g, "").trim();
-  const normArtist = norm(artist);
-  return data.data.find((d) => norm(d.artist?.name || "") === normArtist) || data.data[0];
+  const key = releaseKey(artist, track);
+  return data.data.find((result) => key && releaseKey(result.artist?.name || "", result.title) === key) || null;
 }

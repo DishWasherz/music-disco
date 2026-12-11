@@ -4,6 +4,7 @@
  * Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
  */
 import { createClient } from "@supabase/supabase-js";
+import { classifyGenres } from "./genres.mjs";
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -12,50 +13,6 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
   process.exit(1);
 }
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
-
-const GENRE_MAP = {
-  "rap/hip hop": "Hip-hop",
-  "hip-hop": "Hip-hop",
-  "rap": "Hip-hop",
-  "hip hop": "Hip-hop",
-  "jazz": "Jazz",
-  "soul & funk": "Soul & R&B",
-  "r&b": "Soul & R&B",
-  "soul": "Soul & R&B",
-  "funk": "Soul & R&B",
-  "rnb": "Soul & R&B",
-  "pop": "Pop",
-  "rock": "Rock & Indie",
-  "alternative": "Rock & Indie",
-  "indie": "Rock & Indie",
-  "indie rock": "Rock & Indie",
-  "punk": "Rock & Indie",
-  "folk": "Folk",
-  "singer-songwriter": "Folk",
-  "country": "Country",
-  "blues": "Blues",
-  "electro": "Electronic",
-  "electronic": "Electronic",
-  "dance": "Electronic",
-  "house": "Electronic",
-  "techno": "Electronic",
-  "trip-hop": "Electronic",
-  "downtempo": "Electronic",
-  "ambient": "Electronic",
-  "world": "World",
-  "african music": "World",
-  "afro": "World",
-  "latin music": "World",
-  "reggae": "World",
-  "brazilian music": "World",
-  "musiques du monde": "World",
-};
-
-function mapGenre(deezerGenreName) {
-  if (!deezerGenreName) return null;
-  const lower = deezerGenreName.toLowerCase().trim();
-  return GENRE_MAP[lower] || null;
-}
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -86,7 +43,7 @@ async function main() {
       const data = await res.json();
 
       const deezerGenre = data.genres?.data?.[0]?.name;
-      const mapped = mapGenre(deezerGenre);
+      const { genre: mapped } = classifyGenres(data.genres?.data?.map((genre) => genre.name) || []);
 
       if (mapped) {
         await supabase

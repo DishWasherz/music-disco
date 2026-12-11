@@ -1,6 +1,7 @@
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import * as player from "../player";
+import { appendReviewClippings } from "../review-clippings";
 import type { Pick, Track, Release, Entry, Note, Mention } from "../types";
 
 interface DeckAlbum {
@@ -151,6 +152,8 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
         <button class="action-btn on-deck da-keep" data-entry-id="${album.entry.id}" data-release-id="${r.id}">Keep it</button>
       </div>
     `;
+
+    appendReviewClippings(li.querySelector(".da-info")!, album.mentions);
 
     // Tap header or view link to open record page
     li.querySelector<HTMLDivElement>("[data-nav-release]")!.addEventListener("click", () => {

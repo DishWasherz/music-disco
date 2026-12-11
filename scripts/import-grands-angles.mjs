@@ -162,6 +162,7 @@ async function main() {
           source: "qobuz",
           kind: "Grands Angles",
           url: dossier.url,
+          published_on: dossier.published_on,
         });
         totalSkipped++;
         continue;
@@ -188,6 +189,7 @@ async function main() {
         source: "qobuz",
         kind: "Grands Angles",
         url: dossier.url,
+        published_on: dossier.published_on,
       });
 
       // Tracks

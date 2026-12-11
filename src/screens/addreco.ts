@@ -1,6 +1,7 @@
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import * as deezer from "../deezer";
+import { entryPriority, findMatchingRelease } from "../release-matching.mjs";
 
 type Tab = "reco" | "paste" | "screenshot";
 let activeTab: Tab = "reco";
@@ -120,30 +121,16 @@ function renderManualTab(tab: HTMLElement) {
       return;
     }
 
-    let coverUrl: string | null = null;
-    let deezerAlbumId: number | null = null;
-    const dz = await deezer.searchAlbum(artist, title);
-    if (dz) {
-      coverUrl = dz.cover_xl || dz.cover_big || null;
-      deezerAlbumId = dz.id;
+    try {
+      const match = await deezer.searchAlbum(artist, title);
+      const release = await findOrCreateRelease(artist, title, match);
+      const recommendedBy = whoValue === "self" ? null : whoValue || null;
+      await saveManualMention(release.id, recommendedBy, context || null);
+      await saveManualEntry(release, destValue === "on_deck" ? "on_deck" : "new");
+    } catch (error) {
+      msg.textContent = error instanceof Error ? error.message : String((error as { message?: string })?.message || error);
+      return;
     }
-
-    const { data: release, error } = await supabase
-      .from("releases")
-      .insert({ artist, title, cover_url: coverUrl, deezer_album_id: deezerAlbumId })
-      .select("id")
-      .single();
-
-    if (error) { msg.textContent = error.message; return; }
-
-    const recommendedBy = whoValue === "self" ? null : whoValue || null;
-    await supabase.from("mentions").insert({
-      release_id: release.id, source: "manual", recommended_by: recommendedBy, context: context || null,
-    });
-
-    await supabase.from("entries").insert({
-      release_id: release.id, status: destValue === "on_deck" ? "on_deck" : "new", decided_at: new Date().toISOString(),
-    });
 
     msg.textContent = "";
     navigate(destValue === "on_deck" ? "/on-deck" : "/crate");
@@ -191,7 +178,7 @@ function renderPasteTab(tab: HTMLElement) {
       const trimmed = line.trim();
       const favorite = trimmed.endsWith("♥");
       const clean = favorite ? trimmed.slice(0, -1).trim() : trimmed;
-      const parts = clean.split(/\s*[–\-]\s*/);
+      const parts = clean.split(/\s*[–—]\s*|\s+-\s+/);
       const artist = parts[0]?.trim() || "";
       const track = parts[1]?.trim() || "";
       const album = parts[2]?.trim() || null;
@@ -248,69 +235,88 @@ function renderPasteTab(tab: HTMLElement) {
   });
 }
 
+type ManualStatus = "new" | "on_deck" | "kept";
+type MatchedRelease = { id: string; entries: { id: string; status: string }[] };
+
+async function findOrCreateRelease(
+  artist: string, title: string, album: Awaited<ReturnType<typeof deezer.searchAlbum>>,
+): Promise<MatchedRelease> {
+  const existing = await findMatchingRelease(supabase, album?.id, artist, title);
+  if (existing) return existing;
+
+  const { data, error } = await supabase.from("releases").insert({
+    artist,
+    title,
+    cover_url: album?.cover_xl || album?.cover_big || null,
+    deezer_album_id: album?.id ?? null,
+  }).select("id").single();
+  if (error) throw error;
+  return { id: data.id, entries: [] };
+}
+
+async function saveManualMention(releaseId: string, recommendedBy: string | null, context: string | null = null) {
+  const { error } = await supabase.from("mentions").insert({
+    release_id: releaseId,
+    source: "manual",
+    recommended_by: recommendedBy,
+    context,
+    published_on: new Date().toISOString().slice(0, 10),
+  });
+  if (error) throw error;
+}
+
+async function saveManualEntry(release: MatchedRelease, status: ManualStatus) {
+  const entry = release.entries.toSorted((a, b) => entryPriority(b.status) - entryPriority(a.status))[0];
+  const values = { status, decided_at: new Date().toISOString() };
+  if (entry && entryPriority(entry.status) >= entryPriority(status)) return;
+
+  const { error } = entry
+    ? await supabase.from("entries").update(values).eq("id", entry.id).eq("status", entry.status)
+    : await supabase.from("entries").insert({ release_id: release.id, ...values });
+  if (error) throw error;
+}
+
 async function importOneLine(
   artist: string, trackTitle: string, albumTitle: string | null,
   sourceChip: string, isEntryPoints: boolean, favorite: boolean,
 ) {
-  let coverUrl: string | null = null;
-  let deezerAlbumId: number | null = null;
-  let deezerTrackId: number | null = null;
+  const [albumMatch, trackMatch] = await Promise.all([
+    deezer.searchAlbum(artist, albumTitle || trackTitle),
+    deezer.searchTrack(artist, trackTitle),
+  ]);
+  const release = await findOrCreateRelease(artist, albumTitle || albumMatch?.title || trackTitle, albumMatch);
+  const { data: tracks, error: trackReadError } = await supabase.from("tracks")
+    .select("id, title, deezer_track_id").eq("release_id", release.id).order("id");
+  if (trackReadError) throw trackReadError;
 
-  const dzAlbum = await deezer.searchAlbum(artist, albumTitle || trackTitle);
-  if (dzAlbum) {
-    coverUrl = dzAlbum.cover_xl || dzAlbum.cover_big || null;
-    deezerAlbumId = dzAlbum.id;
+  let trackId = (trackMatch && tracks.find((track) => track.deezer_track_id === trackMatch.id))?.id ||
+    tracks.find((track) => track.title.trim().toLowerCase() === trackTitle.trim().toLowerCase())?.id;
+  if (!trackId) {
+    const { data: track, error } = await supabase.from("tracks").insert({
+      release_id: release.id, title: trackTitle, position: tracks.length ? null : 1,
+      deezer_track_id: trackMatch?.id ?? null, is_first: !tracks.length, cited_in_review: false,
+    }).select("id").single();
+    if (error) throw error;
+    trackId = track.id;
   }
 
-  const dzTrack = await deezer.searchTrack(artist, trackTitle);
-  if (dzTrack) {
-    deezerTrackId = dzTrack.id;
-  }
+  await saveManualMention(release.id, sourceChip);
+  await saveManualEntry(release, isEntryPoints ? "kept" : "new");
+  if (!isEntryPoints) return;
 
-  // Create release
-  const { data: release, error } = await supabase
-    .from("releases")
-    .insert({
-      artist,
-      title: albumTitle || trackTitle,
-      cover_url: coverUrl,
-      deezer_album_id: deezerAlbumId,
-    })
-    .select("id")
-    .single();
+  const { data: picks, error: pickReadError } = await supabase.from("picks")
+    .select("id").eq("track_id", trackId).eq("status", "kept").limit(1);
+  if (pickReadError) throw pickReadError;
+  if (picks.length) return;
 
-  if (error) throw error;
-
-  // Mention
-  await supabase.from("mentions").insert({
-    release_id: release.id, source: "manual", recommended_by: sourceChip,
+  const randomDays = Math.floor(Math.random() * 90) + 1;
+  const { error } = await supabase.from("picks").insert({
+    track_id: trackId, status: "kept", kept_at: new Date().toISOString(),
+    revisit_step: 2,
+    next_revisit_at: new Date(Date.now() + randomDays * 86_400_000).toISOString(),
+    favorite,
   });
-
-  // Track (optional — may not find a Deezer match)
-  const { data: track } = await supabase.from("tracks").insert({
-    release_id: release.id, title: trackTitle, position: 1,
-    deezer_track_id: deezerTrackId, is_first: true, cited_in_review: false,
-  }).select("id").single();
-
-  if (isEntryPoints) {
-    await supabase.from("entries").insert({
-      release_id: release.id, status: "kept", decided_at: new Date().toISOString(),
-    });
-
-    if (track) {
-      const randomDays = Math.floor(Math.random() * 90) + 1;
-      await supabase.from("picks").insert({
-        track_id: track.id, status: "kept", kept_at: new Date().toISOString(),
-        revisit_step: 2,
-        next_revisit_at: new Date(Date.now() + randomDays * 86_400_000).toISOString(),
-        favorite,
-      });
-    }
-  } else {
-    await supabase.from("entries").insert({
-      release_id: release.id, status: "new", decided_at: new Date().toISOString(),
-    });
-  }
+  if (error) throw error;
 }
 
 function renderScreenshotTab(tab: HTMLElement) {

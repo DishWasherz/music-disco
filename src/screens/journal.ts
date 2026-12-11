@@ -1,6 +1,7 @@
 import { supabase } from "../supabase";
 import { navigate } from "../router";
-import type { Pick, Track, Release, Note, Entry } from "../types";
+import { appendReviewClippings } from "../review-clippings";
+import type { Pick, Track, Release, Note, Entry, Mention } from "../types";
 
 type View = "entries" | "wall";
 
@@ -8,6 +9,7 @@ let currentView: View = "entries";
 
 interface JournalItem {
   release: Release;
+  mentions: Mention[];
   pick: Pick | null;
   track: Track | null;
   entry: Entry | null;
@@ -61,7 +63,7 @@ async function loadJournal(container: HTMLElement) {
   // Kept tracks (via picks)
   const { data: picks } = await supabase
     .from("picks")
-    .select("*, track:tracks(*, release:releases(*))")
+    .select("*, track:tracks(*, release:releases(*, mentions(*)))")
     .eq("status", "kept")
     .order("kept_at", { ascending: false });
 
@@ -69,6 +71,7 @@ async function loadJournal(container: HTMLElement) {
     .filter((p: any) => p.track?.release)
     .map((p: any) => ({
       release: p.track.release as Release,
+      mentions: p.track.release.mentions || [],
       pick: p as Pick,
       track: p.track as Track,
       entry: null,
@@ -87,6 +90,7 @@ async function loadJournal(container: HTMLElement) {
     .filter((e: any) => e.release)
     .map((e: any) => ({
       release: e.release as Release,
+      mentions: [],
       pick: null,
       track: null,
       entry: e as Entry,
@@ -193,6 +197,8 @@ function renderEntries(
         ${notes.length ? `<p class="je-note handwritten">${notes[0].body}</p>` : ""}
       </div>
     `;
+
+    appendReviewClippings(card.querySelector(".je-info")!, item.mentions);
 
     card.querySelector("[data-release-id]")!.addEventListener("click", () => {
       navigate(`/record/${item.release.id}`);

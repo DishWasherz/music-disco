@@ -9,6 +9,7 @@
  */
 import { readFileSync } from "fs";
 import { createClient } from "@supabase/supabase-js";
+import { findMatchingRelease } from "../src/release-matching.mjs";
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -104,35 +105,15 @@ async function main() {
       ? await searchDeezer(entry.artist, entry.albumTitle)
       : await searchDeezer(entry.artist, entry.trackTitle);
 
-    // Check if release already exists
-    let releaseId = null;
-    if (deezerAlbum) {
-      const { data: existing } = await supabase
-        .from("releases")
-        .select("id")
-        .eq("deezer_album_id", deezerAlbum.id)
-        .maybeSingle();
-      if (existing) {
-        releaseId = existing.id;
-        console.log(`  Found existing release`);
-      }
-    }
-
-    if (!releaseId && entry.albumTitle) {
-      const { data: existing } = await supabase
-        .from("releases")
-        .select("id")
-        .ilike("artist", entry.artist)
-        .ilike("title", entry.albumTitle)
-        .maybeSingle();
-      if (existing) releaseId = existing.id;
-    }
+    const matchingTitle = entry.albumTitle || deezerAlbum?.title || entry.trackTitle;
+    const existingRelease = await findMatchingRelease(supabase, deezerAlbum?.id, entry.artist, matchingTitle);
+    let releaseId = existingRelease?.id ?? null;
 
     // Create release if needed
     if (!releaseId) {
       const { data: rel, error } = await supabase.from("releases").insert({
         artist: entry.artist,
-        title: entry.albumTitle || entry.trackTitle,
+        title: matchingTitle,
         cover_url: deezerAlbum?.cover_xl || deezerAlbum?.cover_big || null,
         deezer_album_id: deezerAlbum?.id || null,
         qobuz_url: null,
@@ -151,6 +132,7 @@ async function main() {
     await supabase.from("mentions").insert({
       release_id: releaseId,
       source: "manual",
+      published_on: new Date().toISOString().slice(0, 10),
       recommended_by: "My Qobuz playlist",
     });
 

@@ -934,6 +934,25 @@ textarea.reco-input { resize: vertical; }
 }
 .screenshot-meta { font-size: 0.7rem; color: rgba(20,17,15,0.4); }
 .screenshot-context { font-size: 0.75rem; color: rgba(20,17,15,0.5); font-style: italic; }
+.screenshot-review-line {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid rgba(20,17,15,0.06);
+}
+.sr-check { margin-top: 0.4rem; accent-color: var(--cobalt); width: 18px; height: 18px; flex-shrink: 0; }
+.sr-fields { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.sr-input {
+  font-family: inherit;
+  font-size: 1rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid rgba(20,17,15,0.12);
+  border-radius: 6px;
+  background: var(--white);
+}
+.sr-artist { font-weight: 600; }
+.sr-source { font-size: 0.85rem; color: rgba(20,17,15,0.5); }
 
 /* ---- sources page ---- */
 .source-card {

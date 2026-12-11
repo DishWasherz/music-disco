@@ -391,47 +391,63 @@ function renderScreenshotTab(tab: HTMLElement) {
         return;
       }
 
-      msg.textContent = `Found ${recos.length} recommendations. Review and import:`;
+      msg.textContent = `Found ${recos.length} recommendations. Fix names if needed, then import:`;
+
+      const editableRecos = recos.map((r: any) => ({
+        artist: r.artist || "",
+        title: r.title || "",
+        kind: r.kind || "album",
+        recommended_by: r.recommended_by || "",
+        context: r.context || "",
+        enabled: true,
+      }));
 
       results.innerHTML = `
         <div class="paste-review">
-          ${recos.map((r: any, i: number) => `
-            <label class="paste-line">
-              <input type="checkbox" data-idx="${i}" checked />
-              <span>
-                <strong>${r.artist}</strong> – ${r.title}
-                <span class="screenshot-meta">${r.kind || "album"}${r.recommended_by ? ` · from ${r.recommended_by}` : ""}</span>
-                ${r.context ? `<br><span class="screenshot-context">${r.context}</span>` : ""}
-              </span>
-            </label>
+          ${editableRecos.map((_r: any, i: number) => `
+            <div class="screenshot-review-line" data-idx="${i}">
+              <input type="checkbox" class="sr-check" data-idx="${i}" checked />
+              <div class="sr-fields">
+                <input type="text" class="sr-input sr-artist" data-idx="${i}" data-field="artist" value="${editableRecos[i].artist}" placeholder="Artist" />
+                <input type="text" class="sr-input sr-title" data-idx="${i}" data-field="title" value="${editableRecos[i].title}" placeholder="Title" />
+                <input type="text" class="sr-input sr-source" data-idx="${i}" data-field="recommended_by" value="${editableRecos[i].recommended_by}" placeholder="Source" />
+                ${editableRecos[i].context ? `<span class="screenshot-context">${editableRecos[i].context}</span>` : ""}
+              </div>
+            </div>
           `).join("")}
           <button class="action-btn on-deck" id="screenshot-import">Import ${recos.length} items</button>
         </div>
       `;
 
-      const enabledFlags = recos.map(() => true);
-      results.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((cb) => {
+      results.querySelectorAll<HTMLInputElement>(".sr-check").forEach((cb) => {
         cb.addEventListener("change", () => {
-          enabledFlags[Number(cb.dataset.idx)] = cb.checked;
-          const count = enabledFlags.filter(Boolean).length;
+          editableRecos[Number(cb.dataset.idx)].enabled = cb.checked;
+          const count = editableRecos.filter((r: any) => r.enabled).length;
           const btn = results.querySelector<HTMLButtonElement>("#screenshot-import");
           if (btn) btn.textContent = `Import ${count} items`;
         });
       });
 
+      results.querySelectorAll<HTMLInputElement>(".sr-input").forEach((input) => {
+        input.addEventListener("input", () => {
+          const idx = Number(input.dataset.idx);
+          const field = input.dataset.field!;
+          (editableRecos[idx] as any)[field] = input.value;
+        });
+      });
+
       results.querySelector<HTMLButtonElement>("#screenshot-import")!.addEventListener("click", async () => {
-        const sourceChip = (tab.querySelector("#screenshot-source") as HTMLInputElement).value.trim() || "Screenshot import";
+        const fallbackSource = (tab.querySelector("#screenshot-source") as HTMLInputElement).value.trim() || "Screenshot import";
         const importBtn = results.querySelector<HTMLButtonElement>("#screenshot-import")!;
         importBtn.disabled = true;
         let done = 0;
 
-        for (let i = 0; i < recos.length; i++) {
-          if (!enabledFlags[i]) continue;
-          const r = recos[i];
+        for (const r of editableRecos) {
+          if (!r.enabled || !r.artist.trim()) continue;
           try {
             await importOneLine(
-              r.artist, r.title, null,
-              r.recommended_by || sourceChip, false, false,
+              r.artist.trim(), r.title.trim(), null,
+              r.recommended_by.trim() || fallbackSource, false, false,
             );
           } catch (err: any) {
             console.warn(`Import failed for ${r.artist}: ${err.message}`);

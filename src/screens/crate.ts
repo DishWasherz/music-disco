@@ -152,7 +152,7 @@ async function loadAlbums(container: HTMLElement) {
     telerama: "telerama", tiny_desk: "tiny_desk", tsfjazz: "tsfjazz",
     year_end_2026: "year_end", gilles_peterson: "gilles_peterson", pam: "pam",
     nova: "nova", rough_trade: "rough_trade", aquarium_drunkard: "aquarium_drunkard",
-    hearing_things: "hearing_things",
+
     bandcamp_jazz: "bandcamp", bandcamp_soul: "bandcamp", bandcamp_folk: "bandcamp",
     bandcamp_reissues: "bandcamp", bandcamp_beats: "bandcamp", bandcamp_hiphop: "bandcamp",
   };
@@ -360,7 +360,7 @@ function renderFilterOptions(
     const sourceLabels: Record<string, string> = {
       qobuz: "Qobuz", telerama: "Telerama", manual: "Friends",
       bandcamp: "Bandcamp", rough_trade: "Rough Trade",
-      aquarium_drunkard: "Aquarium Drunkard", hearing_things: "Hearing Things",
+      aquarium_drunkard: "Aquarium Drunkard",
       tiny_desk: "Tiny Desk", gilles_peterson: "Gilles Peterson",
       pam: "PAM", tsfjazz: "TSFJazz", nova: "Nova Tunes",
       year_end: "Year-end 2026",

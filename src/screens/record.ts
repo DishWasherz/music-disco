@@ -4,6 +4,7 @@ import { getActiveTab, navigate } from "../router";
 import * as player from "../player";
 import { bindPreviewButton, updatePreviewButtons } from "../preview-controls";
 import { renderDigDeeper } from "../digdeeper";
+import { SOURCES_BY_ID } from "../sources";
 import type { Release, Track, Mention, Entry, Note } from "../types";
 
 const DEFAULT_TAGS = ["Intrigued", "Love at first listen", "For the evening", "Not now"];
@@ -13,6 +14,20 @@ const GENRE_COLORS: Record<string, string> = {
   "Electronic": "#00B4D8", "Folk": "#606C38", "Rock & Indie": "#E76F51",
   "World": "#D4A373", "Pop": "#FF8FB1", "Blues": "#264653", "Country": "#BC6C25",
 };
+
+function safeHttpUrl(value: string | null) {
+  try {
+    const url = new URL(value ?? "");
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function escapeMarkup(text: string) {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
 
 function dedupeMentions(mentions: Mention[]): Mention[] {
   const seen = new Set<string>();
@@ -68,13 +83,16 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
             ? `Telerama ${m.grade || ""}`
             : m.source === "qobuz"
               ? m.kind || "Qobuz"
-              : m.recommended_by || "Reco";
+              : m.source === "manual" ? m.recommended_by || "Reco"
+                : m.source === "bandcamp" ? "Bandcamp Daily" : SOURCES_BY_ID.get(m.source)?.label || m.kind || "Review";
           const summary = m.summary || (m.source === "telerama" ? `Rated ${m.grade || "recommended"} by Telerama.` : "");
+          const link = safeHttpUrl(m.url);
+          const isConcert = m.source === "tiny_desk" && link && new URL(link).hostname === "www.npr.org";
           return `
             <div class="mention">
-              <span class="sticker ${m.source}">${label}</span>
-              ${summary ? `<p class="mention-summary">${summary}</p>` : ""}
-              ${m.url ? `<a href="${m.url}" target="_blank" rel="noopener" class="mention-link">Read article</a>` : ""}
+              <span class="sticker ${escapeMarkup(m.source)}">${escapeMarkup(label)}</span>
+              ${summary ? `<p class="mention-summary">${escapeMarkup(summary)}</p>` : ""}
+              ${link ? `<a href="${escapeMarkup(link)}" target="_blank" rel="noopener noreferrer" class="mention-link">${isConcert ? "Watch on NPR" : "Read article"}</a>` : ""}
             </div>`;
         }).join("")}
       </section>`

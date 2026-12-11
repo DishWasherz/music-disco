@@ -3,7 +3,16 @@ name: Weekly collection
 on:
   schedule:
     - cron: "40 7 * * 5" # Fridays 07:40 UTC = 08:40 Paris in winter
-  workflow_dispatch: # manual trigger
+  workflow_dispatch:
+    inputs:
+      backfill_summaries:
+        description: Fill missing press summaries for current Crate records
+        type: boolean
+        default: false
+      backfill_covers:
+        description: Repair missing album covers using verified matches
+        type: boolean
+        default: false
 
 concurrency:
   group: weekly-collection
@@ -20,8 +29,20 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install chromium --with-deps
-      - run: node scripts/collect.mjs
+      - run: |
+          if [ "$BACKFILL_SUMMARIES" = true ] && [ "$BACKFILL_COVERS" = true ]; then
+            echo "Select one backfill at a time."
+            exit 1
+          elif [ "$BACKFILL_SUMMARIES" = true ]; then
+            node scripts/collect.mjs --backfill-summaries
+          elif [ "$BACKFILL_COVERS" = true ]; then
+            node scripts/collect.mjs --backfill-covers
+          else
+            node scripts/collect.mjs
+          fi
         env:
+          BACKFILL_SUMMARIES: ${{ inputs.backfill_summaries }}
+          BACKFILL_COVERS: ${{ inputs.backfill_covers }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

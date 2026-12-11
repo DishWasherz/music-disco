@@ -64,7 +64,7 @@ export async function renderSources(container: HTMLElement) {
     bandcamp: ["bandcamp_jazz", "bandcamp_soul", "bandcamp_folk", "bandcamp_reissues", "bandcamp_beats", "bandcamp_hiphop"],
     rough_trade: ["rough_trade"],
     aquarium_drunkard: ["aquarium_drunkard"],
-    hearing_things: ["hearing_things"],
+
     nova: ["nova"],
     tiny_desk: ["tiny_desk"],
     gilles_peterson: ["gilles_peterson"],
@@ -208,7 +208,7 @@ export async function renderSources(container: HTMLElement) {
           telerama: "telerama", tiny_desk: "tiny_desk", tsfjazz: "tsfjazz",
           year_end_2026: "year_end", gilles_peterson: "gilles_peterson", pam: "pam",
           nova: "nova", rough_trade: "rough_trade", aquarium_drunkard: "aquarium_drunkard",
-          hearing_things: "hearing_things",
+
           bandcamp_jazz: "bandcamp", bandcamp_soul: "bandcamp", bandcamp_folk: "bandcamp",
           bandcamp_reissues: "bandcamp", bandcamp_beats: "bandcamp", bandcamp_hiphop: "bandcamp",
         };

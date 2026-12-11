@@ -2,6 +2,7 @@ import { uniqueAlbumTracks } from "../album-tracks";
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import * as player from "../player";
+import { bindPreviewButton, updatePreviewButtons } from "../preview-controls";
 import { renderDigDeeper } from "../digdeeper";
 import type { Release, Track, Mention, Entry, Note } from "../types";
 
@@ -85,7 +86,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
         <ul class="track-list" id="track-list">
           ${trackList.map((t) => `
             <li class="track-item" data-track-id="${t.id}">
-              <button class="track-play" data-track-id="${t.id}" data-deezer-id="${t.deezer_track_id || ""}" aria-label="Play ${t.title}" ${!t.deezer_track_id ? "disabled" : ""}>&#9654;</button>
+              <button class="track-play preview-toggle" data-track-id="${t.id}" data-deezer-id="${t.deezer_track_id || ""}" ${!t.deezer_track_id ? "disabled" : ""}><span class="preview-icon" aria-hidden="true"></span></button>
               <span class="track-title">${t.title}</span>
               ${t.cited_in_review ? '<span class="cited-badge">cited</span>' : ""}
             </li>
@@ -143,21 +144,13 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     });
   });
 
-  container.querySelectorAll<HTMLButtonElement>(".track-play").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const trackId = btn.dataset.trackId!;
-      const deezerId = btn.dataset.deezerId;
-      if (!deezerId) return;
-      player.play(trackId, Number(deezerId));
-    });
+  container.querySelectorAll<HTMLButtonElement>(".track-play").forEach((button) => {
+    const title = button.closest(".track-item")?.querySelector(".track-title")?.textContent ?? "preview";
+    bindPreviewButton(button, title);
   });
-
-  player.onChange(() => {
-    container.querySelectorAll<HTMLButtonElement>(".track-play").forEach((btn) => {
-      const isThis = btn.dataset.trackId === player.getCurrentTrackId();
-      btn.textContent = isThis && player.isPlaying() ? "⏸" : "▶";
-    });
-  });
+  const updatePlayback = () => updatePreviewButtons(container);
+  player.onChange(updatePlayback);
+  updatePlayback();
 
   container.querySelector("#btn-nope")!.addEventListener("click", async () => {
     player.stop();

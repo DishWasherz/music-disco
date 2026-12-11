@@ -662,7 +662,34 @@ body {
   text-align: left;
 }
 .deck-track-play:disabled { opacity: 0.3; cursor: default; }
-.dtp-icon { font-size: 0.8rem; color: var(--tomato); flex-shrink: 0; }
+/* Shared preview control, drawn without font-dependent symbols. */
+.preview-icon {
+  display: inline-flex;
+  width: 1rem;
+  height: 1rem;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.preview-icon::before {
+  content: "";
+  border-block: 0.3rem solid transparent;
+  border-left: 0.48rem solid currentColor;
+  margin-left: 0.08rem;
+}
+.preview-toggle.is-playing .preview-icon::before {
+  width: 0.54rem;
+  height: 0.64rem;
+  border: 0;
+  border-inline: 0.16rem solid currentColor;
+  margin-left: 0;
+}
+.track-play.is-playing { background: var(--cobalt); color: var(--white); }
+.track-item:has(.track-play.is-playing) { background: rgba(43,75,242,0.07); }
+.deck-play.is-playing { background: var(--tomato); color: var(--ink); }
+.deck-track-play .preview-icon { color: var(--tomato); }
+.deck-track-play.is-playing { background: rgba(242,100,60,0.12); border-color: var(--tomato); }
+.deck-play:disabled { opacity: 0.3; cursor: default; }
 .dtp-title { font-size: 0.8rem; }
 .da-note-input { margin-bottom: 0.5rem; }
 .da-note-field { font-size: 0.95rem; }

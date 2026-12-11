@@ -1,6 +1,8 @@
 const audio = new Audio();
 let currentTrackId: string | null = null;
 let wasPlaying = false;
+let requestId = 0;
+let pendingTrackId: string | null = null;
 let onChangeCallback: (() => void) | null = null;
 let queue: Array<{ trackId: string; deezerTrackId: number }> = [];
 let queueIndex = -1;
@@ -71,34 +73,52 @@ export function getDuration() {
   return Math.floor(audio.duration || 30);
 }
 
-export async function play(trackId: string, deezerTrackId: number) {
-  if (currentTrackId === trackId && !audio.paused) {
-    audio.pause();
-    notify();
-    return;
+async function playAudio(request: number) {
+  try {
+    await audio.play();
+  } catch {
+    if (request !== requestId) return;
+    wasPlaying = false;
   }
+  if (request === requestId) notify();
+}
 
-  if (currentTrackId === trackId && audio.paused) {
-    audio.play();
-    wasPlaying = true;
-    notify();
-    return;
-  }
-
-  currentTrackId = trackId;
+async function startTrack(trackId: string, deezerTrackId: number) {
+  const request = ++requestId;
+  pendingTrackId = trackId;
+  currentTrackId = null;
+  wasPlaying = false;
+  audio.pause();
   notify();
 
   const url = await getPreviewUrl(deezerTrackId);
-  if (!url) {
-    currentTrackId = null;
-    notify();
+  if (request !== requestId) return;
+  pendingTrackId = null;
+  if (!url) return;
+
+  audio.src = url;
+  currentTrackId = trackId;
+  wasPlaying = true;
+  await playAudio(request);
+}
+
+export async function play(trackId: string, deezerTrackId: number) {
+  if (pendingTrackId === trackId) return;
+  if (currentTrackId !== trackId) {
+    queueIndex = -1;
+    await startTrack(trackId, deezerTrackId);
     return;
   }
 
-  audio.src = url;
-  audio.play();
-  wasPlaying = true;
-  notify();
+  if (audio.paused) {
+    wasPlaying = true;
+    await playAudio(++requestId);
+  } else {
+    ++requestId;
+    wasPlaying = false;
+    audio.pause();
+    notify();
+  }
 }
 
 export function setQueue(tracks: Array<{ trackId: string; deezerTrackId: number }>) {
@@ -107,41 +127,28 @@ export function setQueue(tracks: Array<{ trackId: string; deezerTrackId: number 
 }
 
 export async function playQueue(startIndex = 0) {
-  if (!queue.length) return;
+  const track = queue[startIndex];
+  if (!track) return;
   queueIndex = startIndex;
-  const t = queue[queueIndex];
-  await play(t.trackId, t.deezerTrackId);
+  await startTrack(track.trackId, track.deezerTrackId);
 }
 
 export function stop() {
-  audio.pause();
-  audio.src = "";
+  ++requestId;
+  pendingTrackId = null;
   currentTrackId = null;
   wasPlaying = false;
-  notify();
-}
-
-async function playNext() {
-  queueIndex++;
-  const t = queue[queueIndex];
-  currentTrackId = t.trackId;
-  notify();
-
-  const url = await getPreviewUrl(t.deezerTrackId);
-  if (!url) {
-    currentTrackId = null;
-    notify();
-    return;
-  }
-
-  audio.src = url;
-  audio.play();
+  queueIndex = -1;
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
   notify();
 }
 
 audio.addEventListener("ended", () => {
+  if (!currentTrackId || !audio.ended) return;
   if (wasPlaying && queueIndex >= 0 && queueIndex < queue.length - 1) {
-    playNext();
+    void playQueue(queueIndex + 1);
   } else {
     wasPlaying = false;
     currentTrackId = null;
@@ -149,4 +156,7 @@ audio.addEventListener("ended", () => {
   }
 });
 
+audio.addEventListener("play", notify);
+audio.addEventListener("pause", notify);
+audio.addEventListener("error", notify);
 audio.addEventListener("timeupdate", notify);

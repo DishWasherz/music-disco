@@ -199,11 +199,25 @@ export async function renderSources(container: HTMLElement) {
       card.classList.toggle("sc-on", newEnabled);
     });
 
-    // Pending count -> filter crate
     const pendingBtn = card.querySelector<HTMLButtonElement>("[data-filter-source]");
     if (pendingBtn) {
       pendingBtn.addEventListener("click", () => {
-        // TODO: navigate to crate with source filter pre-set
+        const idToMention: Record<string, string> = {
+          qobuz_semaine: "qobuz", qobuz_qobuzissime: "qobuz", qobuz_chronique: "qobuz",
+          qobuz_roundup: "qobuz", qobuz_grands_angles: "qobuz", qobuz_interview: "qobuz_interview",
+          telerama: "telerama", tiny_desk: "tiny_desk", tsfjazz: "tsfjazz",
+          year_end_2026: "year_end", gilles_peterson: "gilles_peterson", pam: "pam",
+          nova: "nova", rough_trade: "rough_trade", aquarium_drunkard: "aquarium_drunkard",
+          hearing_things: "hearing_things",
+          bandcamp_jazz: "bandcamp", bandcamp_soul: "bandcamp", bandcamp_folk: "bandcamp",
+          bandcamp_reissues: "bandcamp", bandcamp_beats: "bandcamp", bandcamp_hiphop: "bandcamp",
+        };
+        const mentionSource = idToMention[src.id] || null;
+        try {
+          const saved = JSON.parse(localStorage.getItem("disco-crate-filters") || "{}");
+          saved.source = mentionSource;
+          localStorage.setItem("disco-crate-filters", JSON.stringify(saved));
+        } catch { /* ignore */ }
         navigate("/crate");
       });
     }

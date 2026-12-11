@@ -126,6 +126,27 @@ async function loadJournal(container: HTMLElement) {
   const keptCount = items.filter((i) => i.pick && !i.pick.retired).length;
   const letGoCount = letGoItems.length;
 
+  // What stuck this month
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+  const stuckThisMonth = items.filter((i) =>
+    i.badge.css === "stuck" && i.pick?.loved_at && i.pick.loved_at >= monthStart
+  );
+
+  const stuckPanel = stuckThisMonth.length
+    ? `<div class="stuck-month">
+        <h3>What stuck this month</h3>
+        <div class="stuck-month-list">
+          ${stuckThisMonth.map((i) => `
+            <div class="stuck-month-item">
+              ${i.release.cover_url ? `<img src="${i.release.cover_url}" alt="" class="stuck-month-cover" />` : ""}
+              <span>${i.track?.title || i.release.title} · ${i.release.artist}</span>
+            </div>
+          `).join("")}
+        </div>
+      </div>`
+    : "";
+
   summary.innerHTML = `
     <div class="stuck-summary">
       <span class="stuck-stat"><strong>${stuckCount}</strong> stuck</span>
@@ -133,6 +154,7 @@ async function loadJournal(container: HTMLElement) {
       <span class="stuck-stat"><strong>${keptCount}</strong> kept</span>
       <span class="stuck-stat"><strong>${letGoCount}</strong> let go</span>
     </div>
+    ${stuckPanel}
   `;
 
   if (currentView === "wall") {

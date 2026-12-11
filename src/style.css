@@ -807,6 +807,28 @@ body {
 }
 .stuck-stat { font-size: 0.85rem; }
 .stuck-stat strong { font-size: 1.1rem; }
+.stuck-month {
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  background: var(--yellow);
+  border-radius: 8px;
+}
+.stuck-month h3 {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 0.5rem;
+}
+.stuck-month-list { display: flex; flex-direction: column; gap: 0.4rem; }
+.stuck-month-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.stuck-month-cover { width: 32px; height: 32px; border-radius: 4px; object-fit: cover; }
 .je-note { font-size: 0.85rem; margin-top: 0.25rem; }
 .handwritten { font-family: Caveat, cursive; color: var(--cobalt); font-size: 1rem; }
 

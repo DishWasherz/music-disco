@@ -27,7 +27,7 @@ export interface Mention {
   id: string;
   release_id: string;
   dossier_id: string | null;
-  source: "qobuz" | "telerama" | "manual";
+  source: string;
   kind: string | null;
   grade: string | null;
   url: string | null;

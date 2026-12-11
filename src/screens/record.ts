@@ -6,6 +6,12 @@ import type { Release, Track, Mention, Entry, Note } from "../types";
 
 const DEFAULT_TAGS = ["Intrigued", "Love at first listen", "For the evening", "Not now"];
 
+const GENRE_COLORS: Record<string, string> = {
+  "Jazz": "#1D3557", "Soul & R&B": "#E63946", "Hip-hop": "#6A0572",
+  "Electronic": "#00B4D8", "Folk": "#606C38", "Rock & Indie": "#E76F51",
+  "World": "#D4A373", "Pop": "#FF8FB1", "Blues": "#264653", "Country": "#BC6C25",
+};
+
 function dedupeMentions(mentions: Mention[]): Mention[] {
   const seen = new Set<string>();
   return mentions.filter((m) => {
@@ -94,6 +100,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     </div>
     <h2 class="record-artist">${r.artist}</h2>
     <h1 class="record-title">${r.title}</h1>
+    ${r.genre && GENRE_COLORS[r.genre] ? `<span class="genre-tag" style="background:${GENRE_COLORS[r.genre]}">${r.genre}</span>` : ""}
     ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="open-link">Open in Qobuz</a>` : ""}
     ${mentionsHTML}
     ${tracksHTML}
@@ -117,10 +124,10 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     </div>
   `;
 
-  // Dig deeper
   const firstTrack = trackList.find((t) => t.is_first) || trackList[0];
+  const isTinyDesk = mentionList.some((m) => m.source === "tiny_desk");
   const digMount = container.querySelector<HTMLDivElement>("#dig-deeper-mount")!;
-  renderDigDeeper(digMount, releaseId, firstTrack?.title || r.title, r.artist, r.title);
+  renderDigDeeper(digMount, releaseId, firstTrack?.title || r.title, r.artist, r.title, isTinyDesk);
 
   container.querySelector("#back-btn")!.addEventListener("click", () => {
     player.stop();

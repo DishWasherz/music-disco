@@ -137,6 +137,32 @@ async function loadAlbums(container: HTMLElement) {
   const grid = container.querySelector<HTMLDivElement>("#crate-grid")!;
   grid.innerHTML = '<p class="loading">Loading...</p>';
 
+  // Fetch enabled sources
+  const { data: sourceRows } = await supabase
+    .from("sources")
+    .select("id, enabled");
+  const enabledSourceIds = new Set(
+    (sourceRows || []).filter((s: any) => s.enabled).map((s: any) => s.id)
+  );
+
+  // Map source table IDs to mentions.source values
+  const sourceIdToMentionSource: Record<string, string> = {
+    qobuz_semaine: "qobuz", qobuz_qobuzissime: "qobuz", qobuz_chronique: "qobuz",
+    qobuz_roundup: "qobuz", qobuz_grands_angles: "qobuz", qobuz_interview: "qobuz_interview",
+    telerama: "telerama", tiny_desk: "tiny_desk", tsfjazz: "tsfjazz",
+    year_end_2026: "year_end", gilles_peterson: "gilles_peterson", pam: "pam",
+    nova: "nova", rough_trade: "rough_trade", aquarium_drunkard: "aquarium_drunkard",
+    hearing_things: "hearing_things",
+    bandcamp_jazz: "bandcamp", bandcamp_soul: "bandcamp", bandcamp_folk: "bandcamp",
+    bandcamp_reissues: "bandcamp", bandcamp_beats: "bandcamp", bandcamp_hiphop: "bandcamp",
+  };
+  const enabledMentionSources = new Set<string>();
+  enabledMentionSources.add("manual");
+  for (const sid of enabledSourceIds) {
+    const ms = sourceIdToMentionSource[sid];
+    if (ms) enabledMentionSources.add(ms);
+  }
+
   const statuses = filters.kind === "new" ? ["new"] : ["new", "later"];
   let query = supabase
     .from("entries")
@@ -215,6 +241,12 @@ async function loadAlbums(container: HTMLElement) {
     });
   }
 
+  // Hide records from disabled sources (unless also mentioned by an enabled source)
+  filtered = filtered.filter((e) => {
+    const ms = mentionsByRelease.get(e.release_id) || [];
+    return ms.some((m) => enabledMentionSources.has(m.source));
+  });
+
   // Text search
   if (filters.search) {
     const q = filters.search.toLowerCase();
@@ -233,7 +265,7 @@ async function loadAlbums(container: HTMLElement) {
       : aDate.localeCompare(bDate);
   });
 
-  renderFilterOptions(container, entries as Array<Entry & { release: Release }>, mentionsByRelease);
+  renderFilterOptions(container, entries as Array<Entry & { release: Release }>, mentionsByRelease, enabledMentionSources);
   renderActiveFilters(container);
 
   if (!filtered.length) {
@@ -295,6 +327,7 @@ function renderFilterOptions(
   container: HTMLElement,
   entries: Array<Entry & { release: Release }>,
   mentionsByRelease: Map<string, Mention[]>,
+  enabledMentionSources?: Set<string>,
 ) {
   const genres = new Set<string>();
   const sources = new Set<string>();
@@ -340,7 +373,9 @@ function renderFilterOptions(
       pam: "PAM", tsfjazz: "TSFJazz", nova: "Nova Tunes",
       year_end: "Year-end 2026",
     };
-    const sortedSources = [...sources].sort();
+    const sortedSources = [...sources]
+      .filter((s) => !enabledMentionSources || enabledMentionSources.has(s))
+      .sort();
     sourceDiv.innerHTML = `
       <h4>Source</h4>
       <div class="filter-chips">

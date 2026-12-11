@@ -63,8 +63,12 @@ async function fetchHTMLWithPlaywright(url) {
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SUPABASE_URL || !SUPABASE_KEY) {
-  console.error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY");
+const missingConfig = [
+  ["SUPABASE_URL", SUPABASE_URL],
+  ["SUPABASE_SERVICE_ROLE_KEY", SUPABASE_KEY],
+].filter(([, value]) => !value).map(([name]) => name);
+if (missingConfig.length) {
+  console.error(`Missing configuration: ${missingConfig.join(", ")}`);
   process.exit(1);
 }
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);

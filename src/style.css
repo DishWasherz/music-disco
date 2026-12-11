@@ -400,6 +400,15 @@ body {
   font-weight: 600;
 }
 
+.mention-link.concert-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+}
+
 /* tracks */
 .track-list { list-style: none; }
 .track-item {

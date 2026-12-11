@@ -92,7 +92,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
             <div class="mention">
               <span class="sticker ${escapeMarkup(m.source)}">${escapeMarkup(label)}</span>
               ${summary ? `<p class="mention-summary">${escapeMarkup(summary)}</p>` : ""}
-              ${link ? `<a href="${escapeMarkup(link)}" target="_blank" rel="noopener noreferrer" class="mention-link">${isConcert ? "Watch on NPR" : "Read article"}</a>` : ""}
+              ${link ? `<a href="${escapeMarkup(link)}" target="_blank" rel="noopener noreferrer" class="mention-link${isConcert ? " concert-link" : ""}">${isConcert ? "Watch on NPR" : "Read article"}</a>` : ""}
             </div>`;
         }).join("")}
       </section>`

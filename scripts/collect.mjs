@@ -945,9 +945,10 @@ async function insertRelease({ artist, title, coverUrl, genre, deezerAlbumId, qo
   return data;
 }
 
-async function insertMention(releaseId, { source, kind, grade, url, summary }) {
+async function insertMention(releaseId, { source, kind, grade, url, summary, dossier_id }) {
   await supabase.from("mentions").insert({
     release_id: releaseId,
+    dossier_id: dossier_id || null,
     source,
     kind: kind || null,
     grade: grade || null,
@@ -1012,10 +1013,17 @@ async function markCitedTracks(releaseId, citedTrackNames) {
 
 // --------------- generic album processor ---------------
 
-async function processAlbum({ artist, title, source, kind, grade, articleUrl, qobuzUrl, genre, noGenreFilter }) {
+async function processAlbum({ artist, title, source, kind, grade, articleUrl, qobuzUrl, genre, noGenreFilter, dossier_id, searchHint }) {
   if (!artist && !title) return { status: "skip" };
 
-  const deezer = artist ? await searchDeezer(artist, title) : null;
+  // Use searchHint for Deezer search when artist is empty (e.g. from slug)
+  let deezer = artist ? await searchDeezer(artist, title) : null;
+  if (!deezer && searchHint) {
+    const parts = searchHint.split(" ");
+    deezer = await searchDeezer(parts.slice(-2).join(" "), parts.slice(0, -2).join(" "));
+    if (!deezer) deezer = await searchDeezer("", searchHint);
+  }
+
   const resolvedArtist = artist || deezer?.artist?.name || "";
   const resolvedTitle = title || deezer?.title || "";
 
@@ -1023,7 +1031,7 @@ async function processAlbum({ artist, title, source, kind, grade, articleUrl, qo
 
   const existing = await findExistingRelease(deezer, resolvedArtist, resolvedTitle);
   if (existing) {
-    await insertMention(existing.id, { source, kind, grade, url: articleUrl });
+    await insertMention(existing.id, { source, kind, grade, url: articleUrl, dossier_id });
     return { status: "existing" };
   }
 
@@ -1037,7 +1045,7 @@ async function processAlbum({ artist, title, source, kind, grade, articleUrl, qo
   });
   if (!release) return { status: "error" };
 
-  await insertMention(release.id, { source, kind, grade, url: articleUrl });
+  await insertMention(release.id, { source, kind, grade, url: articleUrl, dossier_id });
 
   if (deezer) await insertTracksFromDeezer(release.id, deezer.id);
 
@@ -1247,13 +1255,47 @@ async function main() {
           .maybeSingle();
         if (existing) continue;
 
-        const { error } = await supabase.from("dossiers").insert({
+        const { data: newDossier, error } = await supabase.from("dossiers").insert({
           title: d.title,
           type: d.type,
           url: d.url,
-        });
-        if (error) console.error(`  Dossier insert error: ${error.message}`);
-        else dossierInserted++;
+        }).select("id").single();
+        if (error) { console.error(`  Dossier insert error: ${error.message}`); continue; }
+        dossierInserted++;
+
+        // Extract albums from this new dossier
+        try {
+          await sleep(600);
+          const dossierDoc = await fetchHTML(d.url);
+          const albumLinks = dossierDoc.querySelectorAll("a[href*='/fr-fr/album/']");
+          const seenAlbums = new Set();
+
+          for (const link of albumLinks) {
+            const href = link.getAttribute("href");
+            if (!href) continue;
+            const albumMatch = href.match(/\/fr-fr\/album\/([^/]+)\/([^/]+)/);
+            if (!albumMatch || seenAlbums.has(albumMatch[2])) continue;
+            seenAlbums.add(albumMatch[2]);
+
+            const albumSlug = albumMatch[1];
+            const linkText = link.text?.trim() || "";
+            const qobuzUrl = href.startsWith("http") ? href : `https://www.qobuz.com${href}`;
+
+            await processAlbum({
+              artist: "",
+              title: linkText || slugToWords(albumSlug),
+              source: "qobuz",
+              kind: "Grands Angles",
+              url: d.url,
+              qobuzUrl,
+              dossier_id: newDossier.id,
+              searchHint: slugToWords(albumSlug),
+            });
+          }
+          console.log(`  Extracted ${seenAlbums.size} albums from "${d.title}"`);
+        } catch (e) {
+          console.warn(`  Album extraction failed for "${d.title}": ${e.message}`);
+        }
       }
 
       console.log(`  ${dossierInserted} new dossiers`);

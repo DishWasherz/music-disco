@@ -850,6 +850,38 @@ textarea.reco-input { resize: vertical; }
 .fav-mark { color: var(--tomato); }
 .paste-review .action-btn { margin-top: 1rem; }
 
+/* screenshot tab */
+.screenshot-file-input { display: none; }
+.screenshot-pick-btn {
+  display: block;
+  text-align: center;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  padding: 0.65rem;
+  border: 2px dashed rgba(20,17,15,0.2);
+  border-radius: 8px;
+  color: var(--pink);
+  cursor: pointer;
+  min-height: 44px;
+  line-height: 1.6;
+  margin-top: 0.5rem;
+}
+.screenshot-previews {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+.screenshot-thumb {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.screenshot-meta { font-size: 0.7rem; color: rgba(20,17,15,0.4); }
+.screenshot-context { font-size: 0.75rem; color: rgba(20,17,15,0.5); font-style: italic; }
+
 /* ---- sources page ---- */
 .source-card {
   background: var(--white);

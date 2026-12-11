@@ -2,8 +2,14 @@ import { supabase } from "../supabase";
 import { navigate } from "../router";
 import * as deezer from "../deezer";
 
-type Tab = "reco" | "paste";
+type Tab = "reco" | "paste" | "screenshot";
 let activeTab: Tab = "reco";
+
+const TABS: { key: Tab; label: string }[] = [
+  { key: "reco", label: "Manual" },
+  { key: "paste", label: "Paste" },
+  { key: "screenshot", label: "Screenshot" },
+];
 
 export async function renderAddReco(container: HTMLElement) {
   container.innerHTML = `
@@ -11,11 +17,11 @@ export async function renderAddReco(container: HTMLElement) {
       <h1>Add a reco</h1>
     </header>
     <div class="reco-tabs">
-      <button class="reco-tab ${activeTab === "reco" ? "active" : ""}" data-tab="reco">Manual</button>
-      <button class="reco-tab ${activeTab === "paste" ? "active" : ""}" data-tab="paste">Paste a list</button>
+      ${TABS.map((t) => `<button class="reco-tab ${activeTab === t.key ? "active" : ""}" data-tab="${t.key}">${t.label}</button>`).join("")}
     </div>
     <div id="tab-reco" ${activeTab !== "reco" ? "hidden" : ""}></div>
     <div id="tab-paste" ${activeTab !== "paste" ? "hidden" : ""}></div>
+    <div id="tab-screenshot" ${activeTab !== "screenshot" ? "hidden" : ""}></div>
   `;
 
   container.querySelectorAll<HTMLButtonElement>(".reco-tab").forEach((btn) => {
@@ -23,13 +29,15 @@ export async function renderAddReco(container: HTMLElement) {
       container.querySelectorAll(".reco-tab").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       activeTab = btn.dataset.tab as Tab;
-      container.querySelector("#tab-reco")!.toggleAttribute("hidden", activeTab !== "reco");
-      container.querySelector("#tab-paste")!.toggleAttribute("hidden", activeTab !== "paste");
+      for (const t of TABS) {
+        container.querySelector(`#tab-${t.key}`)!.toggleAttribute("hidden", activeTab !== t.key);
+      }
     });
   });
 
   renderManualTab(container.querySelector("#tab-reco")!);
   renderPasteTab(container.querySelector("#tab-paste")!);
+  renderScreenshotTab(container.querySelector("#tab-screenshot")!);
 }
 
 function renderManualTab(tab: HTMLElement) {
@@ -305,4 +313,136 @@ async function importOneLine(
       release_id: release.id, status: "new", decided_at: new Date().toISOString(),
     });
   }
+}
+
+function renderScreenshotTab(tab: HTMLElement) {
+  tab.innerHTML = `
+    <div class="screenshot-form">
+      <section class="reco-section">
+        <label>Pick screenshots from your phone</label>
+        <p class="paste-hint">Instagram posts, Spotify Wrapped, friend's stories — the AI reads them and extracts albums and tracks.</p>
+        <input type="file" id="screenshot-input" accept="image/*" multiple class="screenshot-file-input" />
+        <label for="screenshot-input" class="screenshot-pick-btn">Choose images</label>
+        <div id="screenshot-previews" class="screenshot-previews"></div>
+      </section>
+
+      <section class="reco-section">
+        <label>Source chip</label>
+        <input type="text" id="screenshot-source" class="reco-input" placeholder="e.g. sam_plier (Instagram)" />
+      </section>
+
+      <button class="action-btn on-deck" id="screenshot-extract" disabled>Extract recommendations</button>
+      <div id="screenshot-results"></div>
+      <p id="screenshot-msg" class="msg"></p>
+    </div>
+  `;
+
+  const fileInput = tab.querySelector<HTMLInputElement>("#screenshot-input")!;
+  const previews = tab.querySelector<HTMLDivElement>("#screenshot-previews")!;
+  const extractBtn = tab.querySelector<HTMLButtonElement>("#screenshot-extract")!;
+  let base64Images: string[] = [];
+
+  fileInput.addEventListener("change", () => {
+    const files = fileInput.files;
+    if (!files?.length) return;
+
+    base64Images = [];
+    previews.innerHTML = "";
+
+    const toProcess = Math.min(files.length, 5);
+    for (let i = 0; i < toProcess; i++) {
+      const file = files[i];
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = reader.result as string;
+        base64Images.push(dataUrl);
+        const img = document.createElement("img");
+        img.src = dataUrl;
+        img.className = "screenshot-thumb";
+        previews.appendChild(img);
+        extractBtn.disabled = false;
+      };
+      reader.readAsDataURL(file);
+    }
+  });
+
+  extractBtn.addEventListener("click", async () => {
+    if (!base64Images.length) return;
+    const msg = tab.querySelector<HTMLParagraphElement>("#screenshot-msg")!;
+    const results = tab.querySelector<HTMLDivElement>("#screenshot-results")!;
+    extractBtn.disabled = true;
+    msg.textContent = "Sending to AI... this may take a moment.";
+    results.innerHTML = "";
+
+    try {
+      const { data, error } = await supabase.functions.invoke("extract-recos", {
+        body: { images: base64Images },
+      });
+
+      if (error) throw error;
+
+      const recos = data?.recos || [];
+      if (!recos.length) {
+        msg.textContent = "No music found in these screenshots.";
+        extractBtn.disabled = false;
+        return;
+      }
+
+      msg.textContent = `Found ${recos.length} recommendations. Review and import:`;
+
+      results.innerHTML = `
+        <div class="paste-review">
+          ${recos.map((r: any, i: number) => `
+            <label class="paste-line">
+              <input type="checkbox" data-idx="${i}" checked />
+              <span>
+                <strong>${r.artist}</strong> – ${r.title}
+                <span class="screenshot-meta">${r.kind || "album"}${r.recommended_by ? ` · from ${r.recommended_by}` : ""}</span>
+                ${r.context ? `<br><span class="screenshot-context">${r.context}</span>` : ""}
+              </span>
+            </label>
+          `).join("")}
+          <button class="action-btn on-deck" id="screenshot-import">Import ${recos.length} items</button>
+        </div>
+      `;
+
+      const enabledFlags = recos.map(() => true);
+      results.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          enabledFlags[Number(cb.dataset.idx)] = cb.checked;
+          const count = enabledFlags.filter(Boolean).length;
+          const btn = results.querySelector<HTMLButtonElement>("#screenshot-import");
+          if (btn) btn.textContent = `Import ${count} items`;
+        });
+      });
+
+      results.querySelector<HTMLButtonElement>("#screenshot-import")!.addEventListener("click", async () => {
+        const sourceChip = (tab.querySelector("#screenshot-source") as HTMLInputElement).value.trim() || "Screenshot import";
+        const importBtn = results.querySelector<HTMLButtonElement>("#screenshot-import")!;
+        importBtn.disabled = true;
+        let done = 0;
+
+        for (let i = 0; i < recos.length; i++) {
+          if (!enabledFlags[i]) continue;
+          const r = recos[i];
+          try {
+            await importOneLine(
+              r.artist, r.title, null,
+              r.recommended_by || sourceChip, false, false,
+            );
+          } catch (err: any) {
+            console.warn(`Import failed for ${r.artist}: ${err.message}`);
+          }
+          done++;
+          msg.textContent = `Importing ${done}...`;
+        }
+
+        msg.textContent = `Done! Imported ${done} items to the crate.`;
+        importBtn.textContent = "Done";
+      });
+    } catch (err: any) {
+      msg.textContent = `Error: ${err.message}`;
+      extractBtn.disabled = false;
+    }
+  });
 }

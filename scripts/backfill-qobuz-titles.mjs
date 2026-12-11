@@ -47,51 +47,42 @@ async function main() {
     process.exit(1);
   }
 
-  // Find releases with qobuz_url that have no cover or look like slug-based titles
-  const { data: releases, error } = await supabase
+  // Find releases with qobuz_url — prioritize ones without covers, then all
+  let { data: releases } = await supabase
     .from("releases")
     .select("id, artist, title, qobuz_url, cover_url, deezer_album_id")
     .not("qobuz_url", "is", null)
-    .or("cover_url.is.null,artist.eq.")
+    .is("cover_url", null)
     .limit(LIMIT);
 
-  if (error) {
-    console.error("Query error:", error.message);
-    // Fallback: just get ones without covers that have a qobuz_url
-    const { data: fallback } = await supabase
+  if (!releases?.length) {
+    // All have covers — try ones without deezer_album_id (likely bad matches)
+    const { data: noDeezer } = await supabase
       .from("releases")
       .select("id, artist, title, qobuz_url, cover_url, deezer_album_id")
       .not("qobuz_url", "is", null)
-      .is("cover_url", null)
+      .is("deezer_album_id", null)
       .limit(LIMIT);
-    if (!fallback?.length) {
-      console.log("No releases to backfill.");
-      await browser.close();
-      return;
-    }
-    await processReleases(browser, fallback);
+    releases = noDeezer;
+  }
+
+  if (!releases?.length) {
+    // Still nothing — just grab any with qobuz_url to re-verify
+    const { data: any } = await supabase
+      .from("releases")
+      .select("id, artist, title, qobuz_url, cover_url, deezer_album_id")
+      .not("qobuz_url", "is", null)
+      .limit(LIMIT);
+    releases = any;
+  }
+
+  if (!releases?.length) {
+    console.log("No releases to backfill.");
     await browser.close();
     return;
   }
 
-  if (!releases?.length) {
-    // Try releases without covers
-    const { data: noCover } = await supabase
-      .from("releases")
-      .select("id, artist, title, qobuz_url, cover_url, deezer_album_id")
-      .not("qobuz_url", "is", null)
-      .is("cover_url", null)
-      .limit(LIMIT);
-
-    if (!noCover?.length) {
-      console.log("No releases to backfill.");
-      await browser.close();
-      return;
-    }
-    await processReleases(browser, noCover);
-  } else {
-    await processReleases(browser, releases);
-  }
+  await processReleases(browser, releases);
 
   await browser.close();
 }

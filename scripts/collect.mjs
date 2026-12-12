@@ -12,6 +12,7 @@ import { createClient } from "@supabase/supabase-js";
 import { asDate, publicationDate } from "./mention-dates.mjs";
 import { findMatchingRelease, readRows, releaseKey } from "../src/release-matching.mjs";
 import { classifyGenres, isGenreExempt, qobuzGenres } from "./genres.mjs";
+import { fetchDeezerTracklist, saveDeezerTracklist } from "./deezer-tracklists.mjs";
 import { auditCollectorData } from "./audit-collector-data.mjs";
 
 import {
@@ -549,10 +550,7 @@ async function scrapeNovaTunes() {
     const albumRes = await fetch(`https://api.deezer.com/album/${vol.id}`);
     const albumData = await albumRes.json();
 
-    await sleep(200);
-    const tracksRes = await fetch(`https://api.deezer.com/album/${vol.id}/tracks?limit=100`);
-    const tracksData = await tracksRes.json();
-    const tracks = tracksData.data || [];
+    const tracks = await fetchDeezerTracklist(vol.id);
 
     results.push({
       artist: "Nova Tunes",
@@ -627,14 +625,6 @@ async function resolveGenre(source, qobuzUrl, deezerId, knownGenre) {
   return classifyGenres(album?.genres?.data?.map((genre) => genre.name) || []);
 }
 
-async function getDeezerTracks(albumId) {
-  await sleep(200);
-  const data = await fetchJSON(
-    `https://api.deezer.com/album/${albumId}/tracks?limit=50`
-  );
-  return data.data || [];
-}
-
 // --------------- insert helpers ---------------
 
 async function insertRelease({ artist, title, coverUrl, genre, deezerAlbumId, qobuzUrl }) {
@@ -702,37 +692,15 @@ async function insertMention(releaseId, { source, kind, grade, url, summary, dos
 }
 
 async function insertTracksFromDeezer(releaseId, deezerAlbumId, citedTrackNames = []) {
-  const tracks = await getDeezerTracks(deezerAlbumId);
-  const normalizedCited = citedTrackNames.map((n) => normalize(n));
-
-  const selected = new Map();
-  if (tracks[0]) selected.set(tracks[0].id, { ...tracks[0], is_first: true });
-  for (const t of tracks) {
-    if (selected.size >= 3) break;
-    if (normalizedCited.some((c) => normalize(t.title).includes(c) || c.includes(normalize(t.title)))) {
-      if (!selected.has(t.id)) selected.set(t.id, { ...t, is_first: false });
-    }
-  }
-  if (selected.size < 3) {
-    for (const t of tracks.slice(0, 3)) {
-      if (selected.size >= 3) break;
-      if (!selected.has(t.id)) selected.set(t.id, { ...t, is_first: false });
-    }
-  }
-
-  const toInsert = [...selected.values()].map((t) => ({
-    release_id: releaseId,
-    title: t.title,
-    position: t.track_position,
-    deezer_track_id: t.id,
-    preview_url: t.preview || null,
-    is_first: t.is_first || false,
-    cited_in_review: normalizedCited.some((c) => normalize(t.title).includes(c) || c.includes(normalize(t.title))),
-  }));
-
-  if (toInsert.length) {
-    await supabase.from("tracks").insert(toInsert);
-  }
+  const tracks = await fetchDeezerTracklist(deezerAlbumId);
+  if (!tracks) return;
+  const normalizedCited = citedTrackNames.map(normalize).filter(Boolean);
+  await saveDeezerTracklist(supabase, releaseId, tracks, {
+    cited: (title) => normalizedCited.some((citation) => {
+      const normalizedTitle = normalize(title);
+      return normalizedTitle && (normalizedTitle.includes(citation) || citation.includes(normalizedTitle));
+    }),
+  });
 }
 
 async function markCitedTracks(releaseId, citedTrackNames) {
@@ -823,9 +791,10 @@ async function processAlbum(album) {
 
   const mention = { source, kind, grade, url: articleUrl, dossier_id, date, context: album.context, summary: reviewed?.summary };
   if (existing) {
+    if (deezer) await insertTracksFromDeezer(existing.id, deezer.id, reviewed?.tracks);
+    else await markCitedTracks(existing.id, reviewed?.tracks);
     await insertMention(existing.id, mention);
     if (!album.roundup && !existing.entries?.length) await ensureCrateEntry(existing.id);
-    await markCitedTracks(existing.id, reviewed?.tracks);
     return { status: "existing" };
   }
 
@@ -838,8 +807,8 @@ async function processAlbum(album) {
     qobuzUrl,
   });
   if (!release) throw Error("Could not save an album from " + source);
-  await insertMention(release.id, mention);
   if (deezer) await insertTracksFromDeezer(release.id, deezer.id, reviewed?.tracks);
+  await insertMention(release.id, mention);
   if (!album.roundup) await ensureCrateEntry(release.id);
   console.log(`    Inserted: ${artist} - ${title}`);
   return { status: "inserted" };
@@ -886,6 +855,8 @@ async function main() {
         const review = await scrapeTeleramaReview(album.articleUrl);
         const summaryResult = await summarizeWithOpenAI(review?.text, album.artist, album.title);
         if (existing) {
+          if (deezer) await insertTracksFromDeezer(existing.id, deezer.id, summaryResult?.tracks);
+          else await markCitedTracks(existing.id, summaryResult?.tracks);
           await insertMention(existing.id, {
             source: "telerama",
             kind: album.kind,
@@ -895,9 +866,6 @@ async function main() {
             date: review?.date,
           });
           if (!existing.entries?.length) await ensureCrateEntry(existing.id);
-          if (summaryResult?.tracks?.length) {
-            await markCitedTracks(existing.id, summaryResult.tracks);
-          }
           totalSkipped++;
           continue;
         }
@@ -910,6 +878,7 @@ async function main() {
           deezerAlbumId: deezer?.id,
         });
         if (!release) continue;
+        if (deezer) await insertTracksFromDeezer(release.id, deezer.id, summaryResult?.tracks);
 
         await insertMention(release.id, {
           source: "telerama",
@@ -919,10 +888,6 @@ async function main() {
           summary: summaryResult?.summary,
           date: review?.date,
         });
-
-        if (deezer) {
-          await insertTracksFromDeezer(release.id, deezer.id, summaryResult?.tracks);
-        }
 
         await ensureCrateEntry(release.id);
 
@@ -1138,17 +1103,9 @@ async function main() {
           date: vol.date,
         });
 
-        // Insert ALL tracks (every track is a track to try)
-        const toInsert = vol.allTracks.map((t, j) => ({
-          release_id: release.id,
-          title: `${t.artist?.name || "?"} – ${t.title}`,
-          position: t.track_position,
-          deezer_track_id: t.id,
-          preview_url: t.preview || null,
-          is_first: j === 0,
-          cited_in_review: false,
-        }));
-        if (toInsert.length) await supabase.from("tracks").insert(toInsert);
+        if (vol.allTracks) {
+          await saveDeezerTracklist(supabase, release.id, vol.allTracks, { compilation: true });
+        }
 
         await supabase.from("entries").insert({
           release_id: release.id,

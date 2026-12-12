@@ -9,6 +9,10 @@ on:
         description: Fill missing press summaries for current Crate records
         type: boolean
         default: false
+      backfill_tracklists:
+        description: Backfill full Deezer tracklists for existing albums
+        type: boolean
+        default: false
       backfill_covers:
         description: Repair missing album covers using verified matches
         type: boolean
@@ -28,11 +32,18 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx playwright install chromium --with-deps
+      - if: ${{ !inputs.backfill_tracklists }}
+        run: npx playwright install chromium --with-deps
       - run: |
-          if [ "$BACKFILL_SUMMARIES" = true ] && [ "$BACKFILL_COVERS" = true ]; then
+          selected=0
+          for mode in "$BACKFILL_SUMMARIES" "$BACKFILL_COVERS" "$BACKFILL_TRACKLISTS"; do
+            if [ "$mode" = true ]; then selected=$((selected + 1)); fi
+          done
+          if [ "$selected" -gt 1 ]; then
             echo "Select one backfill at a time."
             exit 1
+          elif [ "$BACKFILL_TRACKLISTS" = true ]; then
+            node scripts/backfill-tracklists.mjs
           elif [ "$BACKFILL_SUMMARIES" = true ]; then
             node scripts/collect.mjs --backfill-summaries
           elif [ "$BACKFILL_COVERS" = true ]; then
@@ -41,6 +52,7 @@ jobs:
             node scripts/collect.mjs
           fi
         env:
+          BACKFILL_TRACKLISTS: ${{ inputs.backfill_tracklists }}
           BACKFILL_SUMMARIES: ${{ inputs.backfill_summaries }}
           BACKFILL_COVERS: ${{ inputs.backfill_covers }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

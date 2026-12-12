@@ -240,7 +240,7 @@ const QOBUZ_URL_TYPES = [
   { id: "qobuz_semaine", pattern: /album-de-la-semaine/, kind: "Album de la semaine" },
   { id: "qobuz_qobuzissime", pattern: /qobuzissime/, kind: "Qobuzissime" },
   { id: "qobuz_chronique", pattern: /chronique/, kind: "Chronique" },
-  { id: "qobuz_roundup", pattern: /les-meilleurs-albums-de/, kind: "Roundup" },
+  { id: "qobuz_roundup", pattern: /les-meilleurs-albums-de(?!-l['’]?(?:-)?annee-)/i, kind: "Roundup" },
 ];
 
 async function scrapeQobuzEditorPicks() {

@@ -1,0 +1,41 @@
+name: Year-end 2026 crate
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview counts without making any writes
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-collection
+  cancel-in-progress: false
+
+jobs:
+  year-end:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Preview or import year-end lists
+        run: |
+          set -o pipefail
+          printf '%s\n' '~~~text' >> "$GITHUB_STEP_SUMMARY"
+          trap 'printf "%s\n" "~~~" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          if [ "$DRY_RUN" = false ]; then
+            node scripts/year-end-2026.mjs --apply | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            node scripts/year-end-2026.mjs --dry-run | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SECRET_KEY || secrets.SUPABASE_SERVICE_KEY }}

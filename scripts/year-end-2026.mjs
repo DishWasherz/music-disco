@@ -1,534 +1,339 @@
 /**
- * Year-end 2026 crate — imports best-of lists from multiple sources.
- * Run once in late December 2026 when the lists are published.
- *
- * Run: node scripts/year-end-2026.mjs
- * Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
- *
- * Sources:
- *   - Bandcamp Daily Best of 2026
- *   - Rough Trade Albums of the Year 2026
- *   - The Line of Best Fit 2026 ranking + staff picks
- *   - Aquarium Drunkard year-end (free part only)
- *   - New Bands for Old Heads "Best Albums for Old Heads of 2026" (4 parts)
- *   - Qobuz best of 2026
- *   (Télérama top 50 is paywalled — skipped)
+ * Year-end 2026 import. Runs read-only by default. Pass --apply to import.
  */
-
+import { pathToFileURL } from "node:url";
 import { parse } from "node-html-parser";
 import { createClient } from "@supabase/supabase-js";
+import { findMatchingRelease, readRows, releaseKey } from "../src/release-matching.mjs";
+import { saveDeezerTracklist } from "../src/deezer-track-storage.mjs";
+import { findDeezerAlbum, fetchDeezerTracklist } from "./deezer-tracklists.mjs";
+import { classifyGenres, qobuzGenres } from "./genres.mjs";
+import { publicationDate } from "./mention-dates.mjs";
+import { publicUrl, qobuzAlbumCards, qobuzAlbumPage } from "./source-parsers.mjs";
 
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SUPABASE_URL || !SUPABASE_KEY) {
-  console.error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY");
-  process.exit(1);
-}
-const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+const QOBUZ_LIST = "https://www.qobuz.com/fr-fr/magazine/story/2026/12/10/les-meilleurs-albums-de-lannee-2026/";
+const TODAY = new Date().toISOString().slice(0, 10);
+const PAGE_HEADERS = { "User-Agent": "music-disco-collector/1.0" };
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sourceId = "year_end_2026";
 
-const ALLOWED_GENRES = new Set([
-  "Jazz", "Soul & R&B", "Hip-hop", "Electronic", "Folk",
-  "Rock & Indie", "World", "Pop", "Blues", "Country",
-]);
-
-function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
-
-function normalize(s) {
-  return s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9 ]/g, "").trim();
-}
-
-async function fetchHTML(url) {
-  const res = await fetch(url, {
-    headers: { "User-Agent": "music-disco-collector/1.0" },
-  });
-  if (!res.ok) throw new Error(`${res.status} fetching ${url}`);
-  return parse(await res.text());
-}
-
-// --------------- Deezer helpers ---------------
-
-async function searchDeezer(artist, title) {
-  await sleep(250);
-  const q = `artist:"${artist}" album:"${title}"`;
-  const url = `https://api.deezer.com/search/album?q=${encodeURIComponent(q)}&limit=5`;
-  try {
-    const res = await fetch(url);
-    const data = await res.json();
-    if (!data.data?.length) return null;
-    const normArtist = normalize(artist);
-    return data.data.find((d) => normalize(d.artist?.name || "") === normArtist) || data.data[0];
-  } catch { return null; }
-}
-
-async function getDeezerTracks(albumId) {
-  await sleep(200);
-  const data = await (await fetch(`https://api.deezer.com/album/${albumId}/tracks?limit=50`)).json();
-  return data.data || [];
-}
-
-const DEEZER_GENRE_MAP = {
-  "rap/hip hop": "Hip-hop", "hip-hop": "Hip-hop", "rap": "Hip-hop",
-  "jazz": "Jazz", "soul & funk": "Soul & R&B", "r&b": "Soul & R&B",
-  "soul": "Soul & R&B", "pop": "Pop", "rock": "Rock & Indie",
-  "alternative": "Rock & Indie", "indie rock": "Rock & Indie",
-  "folk": "Folk", "country": "Country", "blues": "Blues",
-  "electro": "Electronic", "electronic": "Electronic", "dance": "Electronic",
-  "world": "World", "african music": "World", "latin music": "World",
-  "reggae": "World",
-};
-
-function mapDeezerGenre(deezerGenreName) {
-  if (!deezerGenreName) return null;
-  return DEEZER_GENRE_MAP[deezerGenreName.toLowerCase().trim()] || null;
-}
-
-// --------------- source scrapers ---------------
-
-async function scrapeBandcampBestOf2026() {
-  console.log("Scraping Bandcamp Daily Best of 2026...");
-  // URL pattern: daily.bandcamp.com/best-of-2026
-  // Bandcamp typically publishes at daily.bandcamp.com/best-of-{year}
-  const urls = [
+const list = (source, name, urls, albums = articlePicks) => ({ source, name, urls, albums });
+const lists = [
+  list("Bandcamp", "Bandcamp Best of 2026", [
     "https://daily.bandcamp.com/best-of-2026",
     "https://daily.bandcamp.com/best-albums-of-2026",
-  ];
-
-  for (const url of urls) {
-    try {
-      const doc = await fetchHTML(url);
-      const articles = doc.querySelectorAll("article.list-article, .album-picks article, .bcweekly-article");
-      const albums = [];
-
-      for (const article of articles) {
-        const artistEl = article.querySelector(".artist-name, .artists, .bcweekly-artist");
-        const titleEl = article.querySelector(".album-title, .title, .bcweekly-title");
-        if (!artistEl || !titleEl) continue;
-        albums.push({
-          artist: artistEl.text.trim(),
-          title: titleEl.text.trim(),
-          source: "bandcamp",
-          url,
-        });
-      }
-
-      if (albums.length) {
-        console.log(`  Found ${albums.length} albums`);
-        return albums;
-      }
-    } catch (e) {
-      console.warn(`  ${url}: ${e.message}`);
-    }
-  }
-
-  console.warn("  Bandcamp Best of 2026 not found yet — may not be published");
-  return [];
-}
-
-async function scrapeRoughTradeYearEnd() {
-  console.log("Scraping Rough Trade Albums of the Year 2026...");
-  const urls = [
+  ]),
+  list("Rough Trade", "Rough Trade Albums of the Year", [
+    "https://blog.roughtrade.com/albums-of-the-year-2026/",
     "https://www.roughtrade.com/gb/albums-of-the-year-2026",
-    "https://blog.roughtrade.com/albums-of-the-year-2026",
-  ];
-
-  for (const url of urls) {
-    try {
-      const doc = await fetchHTML(url);
-      const items = doc.querySelectorAll(".product-card, .album-item, article");
-      const albums = [];
-
-      for (const item of items) {
-        const artistEl = item.querySelector(".artist, .product-artist, h3");
-        const titleEl = item.querySelector(".title, .product-title, h2");
-        if (!artistEl || !titleEl) continue;
-        albums.push({
-          artist: artistEl.text.trim(),
-          title: titleEl.text.trim(),
-          source: "rough_trade",
-          url,
-        });
-      }
-
-      if (albums.length) {
-        console.log(`  Found ${albums.length} albums`);
-        return albums;
-      }
-    } catch (e) {
-      console.warn(`  ${url}: ${e.message}`);
-    }
-  }
-
-  console.warn("  Rough Trade year-end not found yet");
-  return [];
-}
-
-async function scrapeLineOfBestFit() {
-  console.log("Scraping The Line of Best Fit 2026...");
-  const urls = [
+  ]),
+  list("The Line of Best Fit", "The Line of Best Fit ranking", [
     "https://www.thelineofbestfit.com/features/listomania/best-albums-of-2026",
     "https://www.thelineofbestfit.com/features/listomania/best-albums-2026",
-  ];
+  ]),
+  list("The Line of Best Fit", "The Line of Best Fit staff picks", [
+    "https://www.thelineofbestfit.com/features/listomania/underappreciated-albums-2026",
+  ]),
+  list("Aquarium Drunkard", "Aquarium Drunkard year-end", [
+    "https://aquariumdrunkard.com/2026/12/best-of-2026/",
+    "https://aquariumdrunkard.com/tag/best-of-2026/",
+  ]),
+  ...Array.from({ length: 4 }, (_, index) => {
+    const part = index + 1;
+    return list("New Bands for Old Heads", `New Bands for Old Heads part ${part}`, [
+      `https://newbandsforoldheads.com/best-albums-for-old-heads-of-2026-part-${part}/`,
+      `https://newbandsforoldheads.com/2026/12/best-albums-old-heads-2026-part-${part}/`,
+    ]);
+  }),
+  list("Qobuz", "Qobuz Best of 2026", [QOBUZ_LIST], qobuzPicks),
+];
 
+function canonicalUrl(url) {
+  const clean = new URL(url);
+  clean.hash = "";
+  clean.search = "";
+  return clean.href.replace(/\/$/, "");
+}
+
+async function fetchPage(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(15000), headers: PAGE_HEADERS });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const original = new URL(url);
+  const target = publicUrl(res.url || url, url, (host) => host === original.hostname);
+  if (!target) throw new Error("Unrecognized page redirect");
+  return { url: target.href, doc: parse(await res.text()) };
+}
+
+function articlePicks(doc) {
+  const root = doc.querySelector(".s-entry-content, .article__body, .entry-content, .article-body, article, main");
+  if (!root) return [];
+  const picks = [];
+  for (const card of root.querySelectorAll(".list-article, .bcweekly-article, .product-card, .album-item, .list-item")) {
+    if (card.closest("[data-paywall], .members-only, .paywall")) continue;
+    const artist = card.querySelector(".artist-name, .artists, .bcweekly-artist, .product-artist, .artist")?.text.trim();
+    const title = card.querySelector(".album-title, .bcweekly-title, .product-title, .title")?.text.trim();
+    if (artist && title) picks.push({ artist, title });
+  }
+  for (const heading of root.querySelectorAll("h2, h3, h4, li, p > strong")) {
+    if (heading.closest("[data-paywall], .members-only, .paywall, nav, aside")) continue;
+    const text = heading.text.trim().replace(/^\d+[.)]\s+/, "");
+    const parts = text.length <= 180 && text.match(/^(.+?)\s+[–—-]\s+(.+)$/);
+    if (parts) picks.push({ artist: parts[1].trim(), title: parts[2].trim() });
+  }
+  return picks;
+}
+
+async function qobuzPicks(doc, url, loadPage) {
   const albums = [];
-  for (const url of urls) {
+  for (const card of qobuzAlbumCards(doc, url)) {
+    if (card.artist && card.title) {
+      albums.push(card);
+      continue;
+    }
     try {
-      const doc = await fetchHTML(url);
-      const items = doc.querySelectorAll(".list-item, .article-card, article");
-
-      for (const item of items) {
-        const titleText = item.querySelector("h2, h3, .title")?.text?.trim() || "";
-        const match = titleText.match(/^(.+?)\s*[-–—]\s*(.+)$/);
-        if (!match) continue;
-        albums.push({
-          artist: match[1].trim(),
-          title: match[2].trim(),
-          source: "line_of_best_fit",
-          url,
-        });
-      }
-
-      if (albums.length) {
-        console.log(`  Found ${albums.length} albums from ranking`);
-        break;
-      }
-    } catch (e) {
-      console.warn(`  ${url}: ${e.message}`);
+      const { doc } = await loadPage(card.qobuzUrl);
+      const album = qobuzAlbumPage(doc);
+      if (album) albums.push({ ...album, qobuzUrl: card.qobuzUrl });
+    } catch (error) {
+      console.warn(`Qobuz album metadata unavailable for ${card.qobuzUrl}: ${error.message}`);
     }
   }
+  return albums;
+}
 
-  // Staff picks / underappreciated
+async function readList(definition, loadPage, savedQobuz) {
+  const failures = [];
+  for (const candidate of definition.urls) {
+    try {
+      const { doc, url } = await loadPage(candidate);
+      const pageTitle = doc.querySelector("h1")?.text || doc.querySelector("title")?.text || "";
+      if (!/2026/.test(new URL(url).pathname) && !/2026/.test(pageTitle)) {
+        throw new Error("Redirected away from the 2026 list");
+      }
+      const date = publicationDate(doc, url);
+      if (date && date > TODAY) throw new Error("Publication date is in the future");
+      const albums = await definition.albums(doc, url, loadPage);
+      if (albums.length) return { url, date, albums, status: date ? "Published" : "Publication date unavailable" };
+      failures.push("No album picks recognized");
+    } catch (error) {
+      failures.push(error.message);
+    }
+  }
+  if (definition.source === "Qobuz" && savedQobuz.length) {
+    return {
+      url: QOBUZ_LIST, date: publicationDate(null, QOBUZ_LIST),
+      albums: savedQobuz, status: `Saved clippings used (${failures.join(", ")})`,
+    };
+  }
+  return { albums: [], status: failures.join(", ") };
+}
+
+async function albumMetadata(album, loadPage) {
+  let qobuz = null;
+  let genres = [];
+  const qobuzUrl = publicUrl(album.qobuzUrl || "", QOBUZ_LIST, (host) => host === "www.qobuz.com")?.href;
+  if (qobuzUrl && !album.fromSavedClipping) {
+    try {
+      const { doc } = await loadPage(qobuzUrl);
+      qobuz = qobuzAlbumPage(doc);
+      genres = qobuzGenres(doc);
+    } catch { /* Deezer can provide album metadata when Qobuz is unavailable. */ }
+  }
+  if (classifyGenres(genres).droppedGenre) return classifyGenres(genres);
+  if (album.fromSavedClipping) {
+    return { ...classifyGenres([album.genre]), deezerAlbumId: album.deezerAlbumId, cover: album.coverUrl, qobuzUrl };
+  }
+
+  let deezerAlbumId = album.deezerAlbumId;
+  let deezer = null;
   try {
-    const staffUrl = "https://www.thelineofbestfit.com/features/listomania/underappreciated-albums-2026";
-    const doc = await fetchHTML(staffUrl);
-    const items = doc.querySelectorAll(".list-item, .article-card, article");
-    let staffCount = 0;
-    for (const item of items) {
-      const titleText = item.querySelector("h2, h3, .title")?.text?.trim() || "";
-      const match = titleText.match(/^(.+?)\s*[-–—]\s*(.+)$/);
-      if (!match) continue;
-      albums.push({
-        artist: match[1].trim(),
-        title: match[2].trim(),
-        source: "line_of_best_fit",
-        url: staffUrl,
-      });
-      staffCount++;
+    await pause(225);
+    deezerAlbumId ||= await findDeezerAlbum(album.artist, album.title);
+    if (deezerAlbumId) {
+      const url = `https://api.deezer.com/album/${deezerAlbumId}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      deezer = await res.json();
+      if (deezer.error) throw new Error("No album metadata");
     }
-    if (staffCount) console.log(`  Found ${staffCount} staff picks`);
-  } catch { /* skip */ }
-
-  if (!albums.length) console.warn("  Line of Best Fit year-end not found yet");
-  return albums;
+  } catch (error) {
+    console.warn(`Deezer metadata unavailable for ${album.artist} – ${album.title}: ${error.message}`);
+  }
+  if (!genres.length) genres = deezer?.genres?.data?.map((genre) => genre.name) || [];
+  const classified = classifyGenres(genres);
+  return {
+    ...classified,
+    genre: classified.genre || album.genre || null,
+    deezerAlbumId,
+    cover: deezer?.cover_xl || deezer?.cover_big || qobuz?.cover || album.cover || null,
+    qobuzUrl,
+  };
 }
 
-async function scrapeAquariumDrunkardYearEnd() {
-  console.log("Scraping Aquarium Drunkard year-end 2026...");
-  const urls = [
-    "https://aquariumdrunkard.com/2026/12/best-of-2026",
-    "https://aquariumdrunkard.com/tag/best-of-2026",
-  ];
-
-  const albums = [];
-  for (const url of urls) {
-    try {
-      const doc = await fetchHTML(url);
-      const items = doc.querySelectorAll("article .entry-content li, article p");
-
-      for (const item of items) {
-        const text = item.text.trim();
-        const match = text.match(/^(.+?)\s*[-–—:]\s*(.+)/);
-        if (!match) continue;
-        // Skip membership-walled
-        if (item.closest(".members-only, .paywall")) continue;
-        albums.push({
-          artist: match[1].trim(),
-          title: match[2].replace(/\s*\(.*$/, "").trim(),
-          source: "aquarium_drunkard",
-          url,
-        });
-      }
-
-      if (albums.length) {
-        console.log(`  Found ${albums.length} albums`);
-        break;
-      }
-    } catch (e) {
-      console.warn(`  ${url}: ${e.message}`);
-    }
-  }
-
-  if (!albums.length) console.warn("  Aquarium Drunkard year-end not found yet");
-  return albums;
+async function readSavedQobuz(client) {
+  const rows = await readRows(client, "mentions",
+    "id, url, release:releases(id, artist, title, genre, cover_url, qobuz_url, deezer_album_id)",
+    (query) => query.in("source", ["qobuz", "year_end"]).in("url", [QOBUZ_LIST, canonicalUrl(QOBUZ_LIST)]));
+  return rows.flatMap(({ release }) => release ? [{
+    artist: release.artist, title: release.title, genre: release.genre, coverUrl: release.cover_url,
+    qobuzUrl: release.qobuz_url, deezerAlbumId: release.deezer_album_id, fromSavedClipping: true,
+  }] : []);
 }
 
-async function scrapeNBFOH() {
-  console.log("Scraping New Bands for Old Heads Best Albums 2026...");
-  const albums = [];
-
-  for (let part = 1; part <= 4; part++) {
-    const urls = [
-      `https://newbandsforoldheads.com/best-albums-for-old-heads-of-2026-part-${part}`,
-      `https://newbandsforoldheads.com/2026/12/best-albums-old-heads-2026-part-${part}`,
-    ];
-
-    for (const url of urls) {
-      try {
-        const doc = await fetchHTML(url);
-        const items = doc.querySelectorAll("article .entry-content li, article .entry-content h3, article .entry-content h2");
-
-        for (const item of items) {
-          const text = item.text.trim();
-          const match = text.match(/^(.+?)\s*[-–—:]\s*(.+)/);
-          if (!match) continue;
-          albums.push({
-            artist: match[1].trim(),
-            title: match[2].replace(/\s*\(.*$/, "").trim(),
-            source: "nbfoh",
-            url,
-          });
-        }
-
-        if (albums.length > (part - 1) * 5) break;
-      } catch { /* try next URL */ }
-    }
-
-    await sleep(500);
-  }
-
-  console.log(`  Found ${albums.length} albums across parts`);
-  return albums;
-}
-
-async function scrapeQobuzBestOf2026() {
-  console.log("Scraping Qobuz Best of 2026...");
-  const urls = [
-    "https://www.qobuz.com/fr-fr/magazine/story/best-of-2026",
-    "https://www.qobuz.com/fr-fr/magazine/section/news/editor-picks",
-  ];
-
-  const albums = [];
-  for (const url of urls) {
-    try {
-      const doc = await fetchHTML(url);
-      const albumLinks = doc.querySelectorAll("a[href*='/fr-fr/album/']");
-      const seen = new Set();
-
-      for (const link of albumLinks) {
-        const href = link.getAttribute("href");
-        if (!href) continue;
-        const albumMatch = href.match(/\/fr-fr\/album\/([^/]+)\/([^/]+)/);
-        if (!albumMatch || seen.has(albumMatch[2])) continue;
-        seen.add(albumMatch[2]);
-
-        const linkText = link.text?.trim() || "";
-        const fullUrl = href.startsWith("http") ? href : `https://www.qobuz.com${href}`;
-
-        albums.push({
-          artist: "",
-          title: linkText || albumMatch[1].replace(/-/g, " "),
-          qobuzUrl: fullUrl,
-          source: "year_end",
-          url,
-        });
-      }
-
-      if (albums.length) {
-        console.log(`  Found ${albums.length} albums`);
-        break;
-      }
-    } catch (e) {
-      console.warn(`  ${url}: ${e.message}`);
+export async function planYearEnd(client, definitions = lists, loadPage = fetchPage) {
+  const savedQobuz = definitions.some((entry) => entry.source === "Qobuz") ? await readSavedQobuz(client) : [];
+  const cachedPages = new Map();
+  const load = (url) => {
+    if (!cachedPages.has(url)) cachedPages.set(url, loadPage(url));
+    return cachedPages.get(url);
+  };
+  const fetched = await Promise.all(definitions.map((definition) => readList(definition, load, savedQobuz)));
+  const byAlbum = new Map();
+  const report = [];
+  for (const [index, definition] of definitions.entries()) {
+    const result = fetched[index];
+    const row = { source: definition.source, list: definition.name, found: 0, excluded: 0, eligible: 0, newClippings: 0,
+      existingClippings: 0, reusedClippings: 0, status: result.status };
+    report.push(row);
+    const seen = new Set();
+    for (const album of result.albums) {
+      const key = releaseKey(album.artist, album.title);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      row.found++;
+      if (!byAlbum.has(key)) byAlbum.set(key, { ...album, lists: [] });
+      const item = byAlbum.get(key);
+      if (!item.qobuzUrl && album.qobuzUrl) item.qobuzUrl = album.qobuzUrl;
+      item.lists.push({ url: result.url, date: result.date, row });
     }
   }
 
-  if (!albums.length) console.warn("  Qobuz best of 2026 not found yet");
-  return albums;
-}
-
-// --------------- main ---------------
-
-async function main() {
-  console.log("=== Year-end 2026 crate ===\n");
-
-  // Collect from all sources
-  const allRaw = [];
-
-  const sources = [
-    { fn: scrapeBandcampBestOf2026, label: "Bandcamp" },
-    { fn: scrapeRoughTradeYearEnd, label: "Rough Trade" },
-    { fn: scrapeLineOfBestFit, label: "Line of Best Fit" },
-    { fn: scrapeAquariumDrunkardYearEnd, label: "Aquarium Drunkard" },
-    { fn: scrapeNBFOH, label: "New Bands for Old Heads" },
-    { fn: scrapeQobuzBestOf2026, label: "Qobuz" },
-  ];
-
-  for (const { fn, label } of sources) {
-    try {
-      const albums = await fn();
-      for (const a of albums) {
-        allRaw.push({ ...a, listName: label });
-      }
-    } catch (e) {
-      console.error(`  ${label} failed: ${e.message}`);
+  const planned = [];
+  for (const item of byAlbum.values()) {
+    const metadata = await albumMetadata(item, load);
+    if (metadata.droppedGenre) {
+      item.lists.forEach((entry) => entry.row.excluded++);
+      continue;
     }
-    await sleep(1000);
-  }
-
-  console.log(`\nTotal raw entries: ${allRaw.length}`);
-
-  // Dedupe by normalized artist+title, counting list appearances
-  const albumMap = new Map();
-
-  for (const a of allRaw) {
-    const deezer = a.artist ? await searchDeezer(a.artist, a.title) : null;
-    const artist = deezer?.artist?.name || a.artist;
-    const title = deezer?.title || a.title;
-    if (!artist) continue;
-
-    const key = normalize(artist) + "|" + normalize(title);
-
-    if (!albumMap.has(key)) {
-      // Get genre from Deezer
-      let genre = null;
-      if (deezer?.id) {
-        try {
-          await sleep(200);
-          const albumData = await (await fetch(`https://api.deezer.com/album/${deezer.id}`)).json();
-          genre = mapDeezerGenre(albumData.genres?.data?.[0]?.name);
-        } catch { /* skip */ }
-      }
-
-      albumMap.set(key, {
-        artist,
-        title,
-        coverUrl: deezer?.cover_xl || deezer?.cover_big || null,
-        deezerAlbumId: deezer?.id || null,
-        qobuzUrl: a.qobuzUrl || null,
-        genre,
-        lists: new Set(),
-        sources: [],
-      });
-    }
-
-    const entry = albumMap.get(key);
-    entry.lists.add(a.listName);
-    entry.sources.push({ source: a.source, url: a.url, listName: a.listName });
-  }
-
-  // Apply genre filter
-  const filtered = [...albumMap.values()].filter((a) => {
-    if (!a.genre) return true; // keep ungenred albums
-    return ALLOWED_GENRES.has(a.genre);
-  });
-
-  // Sort: most lists first, then alphabetical
-  filtered.sort((a, b) => {
-    if (b.lists.size !== a.lists.size) return b.lists.size - a.lists.size;
-    return a.artist.localeCompare(b.artist);
-  });
-
-  console.log(`\nAfter dedupe and genre filter: ${filtered.length} albums`);
-  console.log(`Dropped by genre filter: ${albumMap.size - filtered.length}\n`);
-
-  // Insert into database
-  let inserted = 0;
-  let skipped = 0;
-
-  for (let i = 0; i < filtered.length; i++) {
-    const a = filtered[i];
-    const progress = `[${i + 1}/${filtered.length}]`;
-    const listCount = a.lists.size;
-    const listLabel = listCount > 1 ? `on ${listCount} lists` : `${[...a.lists][0]} only`;
-
-    // Check if exists
-    let releaseId = null;
-    if (a.deezerAlbumId) {
-      const { data: existing } = await supabase
-        .from("releases")
-        .select("id")
-        .eq("deezer_album_id", a.deezerAlbumId)
-        .maybeSingle();
-      if (existing) releaseId = existing.id;
-    }
-    if (!releaseId) {
-      const { data: existing } = await supabase
-        .from("releases")
-        .select("id")
-        .ilike("artist", a.artist)
-        .ilike("title", a.title)
-        .maybeSingle();
-      if (existing) releaseId = existing.id;
-    }
-
-    if (!releaseId) {
-      const { data: rel, error } = await supabase.from("releases").insert({
-        artist: a.artist,
-        title: a.title,
-        cover_url: a.coverUrl,
-        genre: a.genre,
-        deezer_album_id: a.deezerAlbumId,
-        qobuz_url: a.qobuzUrl,
-      }).select("id").single();
-
-      if (error) {
-        console.error(`${progress} ✗ ${a.artist} – ${a.title}: ${error.message}`);
+    const existing = await findMatchingRelease(client, metadata.deezerAlbumId, item.artist, item.title);
+    const mentions = existing ? await readRows(client, "mentions", "id, source, url",
+      (query) => query.eq("release_id", existing.id).in("source", ["year_end", "qobuz"])) : [];
+    const annual = new Map(mentions.filter((row) => row.source === "year_end" && row.url)
+      .map((row) => [canonicalUrl(row.url), row]));
+    const legacy = new Map(mentions.filter((row) => row.source === "qobuz" && row.url &&
+      canonicalUrl(row.url) === canonicalUrl(QOBUZ_LIST)).map((row) => [canonicalUrl(row.url), row]));
+    const plannedUrls = new Set();
+    const clippings = [];
+    for (const entry of item.lists) {
+      entry.row.eligible++;
+      const url = canonicalUrl(entry.url);
+      if (annual.has(url) || plannedUrls.has(url)) {
+        entry.row.existingClippings++;
         continue;
       }
-      releaseId = rel.id;
-
-      // Add tracks
-      if (a.deezerAlbumId) {
-        const tracks = await getDeezerTracks(a.deezerAlbumId);
-        const toInsert = tracks.slice(0, 3).map((t, j) => ({
-          release_id: releaseId,
-          title: t.title,
-          position: t.track_position,
-          deezer_track_id: t.id,
-          preview_url: t.preview || null,
-          is_first: j === 0,
-          cited_in_review: false,
-        }));
-        if (toInsert.length) await supabase.from("tracks").insert(toInsert);
-      }
-
-      // Add entry
-      await supabase.from("entries").insert({
-        release_id: releaseId,
-        status: "new",
-      });
-
-      inserted++;
-    } else {
-      skipped++;
+      plannedUrls.add(url);
+      const prior = legacy.get(url);
+      if (prior) entry.row.reusedClippings++;
+      else entry.row.newClippings++;
+      clippings.push({ url: entry.url, date: entry.date, name: entry.row.list, prior });
     }
-
-    // Add a year_end mention for each list that named it
-    for (const src of a.sources) {
-      await supabase.from("mentions").insert({
-        release_id: releaseId,
-        source: "year_end",
-        kind: src.listName,
-        url: src.url,
-        summary: listCount > 1 ? `On ${listCount} year-end lists (${[...a.lists].join(", ")})` : null,
-      });
-    }
-
-    console.log(`${progress} ${listCount > 1 ? "★" : "·"} ${a.artist} – ${a.title} (${listLabel})`);
+    planned.push({ ...item, ...metadata, existing, clippings });
   }
-
-  // Update source last_checked_at
-  await supabase.from("sources").update({
-    last_checked_at: new Date().toISOString(),
-    last_error: null,
-  }).eq("id", "year_end_2026");
-
-  console.log(`\n=== Done ===`);
-  console.log(`  Inserted: ${inserted}`);
-  console.log(`  Already existed: ${skipped}`);
-  console.log(`  Total in year-end crate: ${filtered.length}`);
+  return { report, planned };
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+export async function applyYearEnd(client, planned) {
+  for (const item of planned) {
+    let releaseId = item.existing?.id;
+    if (!releaseId) {
+      const { data, error } = await client.from("releases").insert({
+        artist: item.artist, title: item.title, cover_url: item.cover, genre: item.genre,
+        deezer_album_id: item.deezerAlbumId || null, qobuz_url: item.qobuzUrl || null,
+      }).select("id").single();
+      if (error) throw error;
+      releaseId = data.id;
+    }
+
+    if (item.deezerAlbumId && !item.existing?.entries?.length) {
+      try {
+        const tracks = await fetchDeezerTracklist(item.deezerAlbumId);
+        if (tracks) await saveDeezerTracklist(client, releaseId, tracks);
+      } catch (error) {
+        console.warn(`Tracks unavailable for ${item.artist} – ${item.title}: ${error.message}`);
+      }
+    }
+
+    for (const clipping of item.clippings) {
+      if (clipping.prior) {
+        const { error } = await client.from("mentions").update({
+          source: "year_end", kind: clipping.name,
+          ...(clipping.date ? { published_on: clipping.date } : {}),
+        }).eq("id", clipping.prior.id).eq("source", "qobuz");
+        if (error && error.code !== "23505") throw error;
+        continue;
+      }
+      const { error } = await client.from("mentions").upsert({
+        release_id: releaseId, source: "year_end", kind: clipping.name, url: clipping.url, published_on: clipping.date,
+      }, { onConflict: "release_id,source,url", ignoreDuplicates: true });
+      if (error) throw error;
+    }
+
+    if (!item.existing?.entries?.length) {
+      const { error } = await client.rpc("ensure_crate_entry", { target_release: releaseId });
+      if (error) throw error;
+    }
+  }
+  if (planned.length) {
+    const { error } = await client.from("sources").update({
+      last_checked_at: new Date().toISOString(), last_error: null,
+    }).eq("id", sourceId);
+    if (error) throw error;
+  }
+}
+
+function printReport({ report, planned }, apply) {
+  const fields = ["found", "excluded", "eligible", "newClippings", "existingClippings", "reusedClippings"];
+  const rollup = new Map();
+  for (const row of report) {
+    if (!rollup.has(row.source)) {
+      rollup.set(row.source, { source: row.source, ...Object.fromEntries(fields.map((field) => [field, 0])) });
+    }
+    const totals = rollup.get(row.source);
+    for (const field of fields) totals[field] += row[field];
+  }
+  console.log(apply ? "Year-end 2026 import plan" : "Year-end 2026 dry run (read-only)");
+  console.log("Counts by source (list appearances)");
+  console.table([...rollup.values()]);
+  console.log("Counts by list");
+  console.table(report);
+  console.log(JSON.stringify({
+    eligibleAlbums: planned.length, newAlbums: planned.filter((item) => !item.existing).length,
+    existingAlbums: planned.filter((item) => item.existing).length,
+  }));
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.some((arg) => !["--dry-run", "--apply"].includes(arg)) || args.length > 1) {
+    throw new Error("Use --dry-run or --apply.");
+  }
+  const apply = args[0] === "--apply";
+  const client = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const { data: source, error } = await client.from("sources").select("enabled").eq("id", sourceId).single();
+  if (error) throw error;
+  const result = await planYearEnd(client);
+  printReport(result, apply);
+  if (apply && source.enabled) {
+    await applyYearEnd(client, result.planned);
+    console.log("Year-end import finished.");
+  } else if (apply) {
+    console.log("Year-end 2026 is switched off in Sources. No changes were made.");
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(error.message || error);
+    process.exitCode = 1;
+  });
+}

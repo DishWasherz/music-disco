@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { readRows } from "../src/release-matching.mjs";
-import { fetchDeezerTracklist, findDeezerAlbum, saveDeezerTracklist } from "./deezer-tracklists.mjs";
+import { fetchDeezerTracklist, findDeezerAlbum } from "./deezer-tracklists.mjs";
+import { saveDeezerTracklist } from "../src/deezer-track-storage.mjs";
 
 const client = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 const releases = await readRows(client, "releases", "id, artist, title, deezer_album_id, entries(status)");

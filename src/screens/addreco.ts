@@ -1,6 +1,7 @@
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import * as deezer from "../deezer";
+import { saveDeezerTracklist } from "../deezer-track-storage.mjs";
 import { entryPriority, findMatchingRelease, preferredRelease, readRows, releaseKey } from "../release-matching.mjs";
 
 import { escapeMarkup } from "../escape-markup";
@@ -366,10 +367,11 @@ async function reviewDeckPaste(items: PasteLine[]) {
 
 async function importToDeck(item: PasteLine, match: DeckPasteLine, sourceChip: string) {
   const albumId = match.release?.deezer_album_id || match.albumMatch?.id;
-  const [release, first] = await Promise.all([
-    match.release || findOrCreateRelease(item.artist, match.title, match.albumMatch),
-    albumId ? deezer.firstAlbumTrack(albumId) : null,
+  const [release, catalogue] = await Promise.all([
+    match.release || findOrCreateRelease(item.artist, match.title, match.albumMatch, false),
+    albumId && !match.release?.deezer_album_id ? deezer.albumTracklist(albumId) : null,
   ]);
+  const first = catalogue?.[0] ?? (albumId ? await deezer.firstAlbumTrack(albumId) : null);
   if (match.release && !match.release.deezer_album_id && match.albumMatch) {
     const { error } = await supabase.from("releases").update({
       deezer_album_id: match.albumMatch.id,
@@ -388,7 +390,17 @@ async function importToDeck(item: PasteLine, match: DeckPasteLine, sourceChip: s
     favorite: item.favorite,
   });
   if (error) throw error;
+  if (data === "added") await saveCatalogue(release.id, catalogue);
   return data;
+}
+
+async function saveCatalogue(releaseId: string, catalogue: deezer.DeezerTrackResult[] | null) {
+  if (!catalogue) return;
+  try {
+    await saveDeezerTracklist(supabase, releaseId, catalogue);
+  } catch (error) {
+    console.warn("Couldn’t save the full album tracklist:", error);
+  }
 }
 
 type ManualStatus = "new" | "on_deck" | "kept";
@@ -396,6 +408,7 @@ type MatchedRelease = { id: string; entries: { id: string; status: string }[] };
 
 async function findOrCreateRelease(
   artist: string, title: string, album: Awaited<ReturnType<typeof deezer.searchAlbum>>,
+  saveTracks = true,
 ): Promise<MatchedRelease> {
   const existing = await findMatchingRelease(supabase, album?.id, artist, title);
   if (existing) return existing;
@@ -407,6 +420,7 @@ async function findOrCreateRelease(
     deezer_album_id: album?.id ?? null,
   }).select("id").single();
   if (error) throw error;
+  if (saveTracks && album?.id) await saveCatalogue(data.id, await deezer.albumTracklist(album.id));
   return { id: data.id, entries: [] };
 }
 

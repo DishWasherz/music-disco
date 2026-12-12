@@ -1,6 +1,7 @@
-import { deckListTrack, listedTrackFirst, catalogSearchUrl } from "../deck-list-import";
+import { deckListTrack, catalogSearchUrl } from "../deck-list-import";
 import { escapeMarkup } from "../escape-markup";
-import { uniqueAlbumTracks } from "../album-tracks";
+import { renderFullTracklist } from "../full-tracklist";
+import { previewQueue, tracksToTry, uniqueAlbumTracks } from "../album-tracks";
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import * as player from "../player";
@@ -59,13 +60,14 @@ export async function renderOnDeck(container: HTMLElement) {
       supabase.from("notes").select("*").eq("release_id", release.id).order("created_at", { ascending: false }).limit(1),
     ]);
 
+    const listedTrack = deckListTrack((mentions || []) as Mention[]);
     return {
       entry: e as Entry,
       release,
-      tracks: uniqueAlbumTracks((tracks || []) as Track[]),
+      tracks: uniqueAlbumTracks((tracks || []) as Track[], listedTrack?.id),
       mentions: (mentions || []) as Mention[],
       notes: (notes || []) as Note[],
-      listedTrack: deckListTrack((mentions || []) as Mention[]),
+      listedTrack,
     } satisfies DeckAlbum;
   }));
   const albums = loaded.filter((album) => album !== undefined);
@@ -94,11 +96,7 @@ export async function renderOnDeck(container: HTMLElement) {
 }
 
 function updateDeckQueue(albums: DeckAlbum[]) {
-  player.setQueue(albums.flatMap((album) =>
-    listedTrackFirst(album.tracks, album.listedTrack?.id).flatMap((track) => track.deezer_track_id
-      ? [{ trackId: track.id, deezerTrackId: track.deezer_track_id }]
-      : []),
-  ));
+  player.setQueue(albums.flatMap((album) => previewQueue(album.tracks)));
 }
 
 function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
@@ -129,7 +127,8 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
       `<span class="deck-tag">${t}</span>`
     ).join("");
 
-    const trackButtons = listedTrackFirst(album.tracks, album.listedTrack?.id).map((t) => `
+    const nova = album.mentions.some((mention) => mention.source === "nova");
+    const trackButtons = tracksToTry(album.tracks, album.listedTrack?.id, nova).map((t) => `
       <button class="deck-track-play preview-toggle" data-track-id="${t.id}" data-deezer-id="${t.deezer_track_id || ""}" ${!t.deezer_track_id ? "disabled" : ""}>
         <span class="preview-icon" aria-hidden="true"></span>
         <span class="dtp-title">${escapeMarkup(t.title)}</span>
@@ -159,7 +158,9 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
       ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="da-open-link">Open album in Qobuz</a>` : ""}
       ${album.listedTrack?.notFound && !r.deezer_album_id ? `<p class="deck-catalog-status">Album not found · <a href="${catalogSearchUrl(r)}" target="_blank" rel="noopener">Search Qobuz</a></p>` : ""}
       <button class="da-view-link" data-view-release="${r.id}">View album details</button>
-      <div class="da-tracks">${trackButtons}</div>
+      ${trackButtons ? `<h3 class="deck-tracks-heading">Tracks to try</h3>
+        <div class="da-tracks">${trackButtons}</div>
+        ${renderFullTracklist(album.tracks)}` : ""}
       <div class="da-actions">
         <button class="action-btn not-for-me da-let-go" data-entry-id="${album.entry.id}" data-release-id="${r.id}">Let go</button>
         <button class="action-btn on-deck da-keep" data-entry-id="${album.entry.id}" data-release-id="${r.id}">Keep it</button>
@@ -176,22 +177,30 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
       navigate(`/record/${r.id}`);
     });
 
-    li.querySelectorAll<HTMLButtonElement>(".deck-track-play").forEach((button) => {
-      bindPreviewButton(button, button.querySelector(".dtp-title")?.textContent ?? "preview");
+    li.querySelectorAll<HTMLButtonElement>(".preview-toggle").forEach((button) => {
+      const title = button.querySelector(".dtp-title")?.textContent ??
+        button.closest(".track-item")?.querySelector(".track-title")?.textContent ?? "preview";
+      bindPreviewButton(button, title, true);
     });
 
+    const removeAlbum = () => {
+      albums.splice(albums.indexOf(album), 1);
+      player.stop();
+      li.remove();
+      updateDeckQueue(albums);
+    };
+
     li.querySelector<HTMLButtonElement>(".da-let-go")!.addEventListener("click", async () => {
-      await supabase.from("entries").update({
+      const { error } = await supabase.from("entries").update({
         status: "let_go",
         decided_at: new Date().toISOString(),
       }).eq("id", album.entry.id);
-      player.stop();
-      li.remove();
+      if (!error) removeAlbum();
     });
 
     // Keep it — open track picker
     li.querySelector<HTMLButtonElement>(".da-keep")!.addEventListener("click", () => {
-      showTrackPicker(container, album);
+      showTrackPicker(container, album, removeAlbum);
     });
 
     list.appendChild(li);
@@ -284,7 +293,12 @@ function setupDragReorder(list: Element, albums: DeckAlbum[], errorMessage: HTML
       const { error } = await supabase.rpc("reorder_deck", { ordered_entries: orderedEntries });
       if (error) throw error;
       const byEntry = new Map(albums.map((album) => [album.entry.id, album]));
-      updateDeckQueue(orderedEntries.map((id) => byEntry.get(id)!));
+      const ordered = orderedEntries.flatMap((id) => {
+        const album = byEntry.get(id);
+        return album ? [album] : [];
+      });
+      albums.splice(0, albums.length, ...ordered);
+      updateDeckQueue(albums);
     } catch {
       before.filter((card) => card.parentNode === list).forEach((card) => list.append(card));
       errorMessage.textContent = "Couldn’t save On Deck order. Reload and try again.";
@@ -295,12 +309,12 @@ function setupDragReorder(list: Element, albums: DeckAlbum[], errorMessage: HTML
   });
 }
 
-function showTrackPicker(container: HTMLElement, album: DeckAlbum) {
+function showTrackPicker(container: HTMLElement, album: DeckAlbum, onKept: () => void) {
   const picker = container.querySelector<HTMLDivElement>("#track-picker")!;
   picker.hidden = false;
 
   // For various-artists (check if multiple different artists in tracks — simple heuristic: mentions "various" or "VA")
-  const isVA = /various|va |v\.a\./i.test(album.release.artist);
+  const isVA = /various|va |v\.a\./i.test(album.release.artist) || album.mentions.some((mention) => mention.source === "nova");
 
   const first = album.tracks.find((track) => track.position === 1) || album.tracks.find((track) => track.is_first);
   const trackListHTML = album.tracks.map((t, i) => {
@@ -320,6 +334,7 @@ function showTrackPicker(container: HTMLElement, album: DeckAlbum) {
         <h3>Pick your entry points</h3>
         <p class="picker-hint">${isVA || (!first && album.listedTrack) ? "Pick the tracks you want to keep." : "Track 1 is preselected. Swap or add up to 2 more."}</p>
         <div class="picker-list">${trackListHTML}</div>
+        <p id="picker-error" role="status" class="error" hidden></p>
         <div class="picker-actions">
           <button class="action-btn not-for-me" id="picker-cancel">Cancel</button>
           <button class="action-btn on-deck" id="picker-confirm">Confirm</button>
@@ -345,29 +360,25 @@ function showTrackPicker(container: HTMLElement, album: DeckAlbum) {
     picker.innerHTML = "";
   });
 
-  picker.querySelector("#picker-confirm")!.addEventListener("click", async () => {
+  const confirm = picker.querySelector<HTMLButtonElement>("#picker-confirm")!;
+  const cancel = picker.querySelector<HTMLButtonElement>("#picker-cancel")!;
+  const pickerError = picker.querySelector<HTMLElement>("#picker-error")!;
+  confirm.addEventListener("click", async () => {
     const checked = picker.querySelectorAll<HTMLInputElement>('input[name="pick"]:checked');
     const trackIds = [...checked].map((cb) => cb.value);
-
     if (!trackIds.length) return;
 
-    // Update entry to kept
-    await supabase.from("entries").update({
-      status: "kept",
-      decided_at: new Date().toISOString(),
-    }).eq("id", album.entry.id);
+    confirm.disabled = cancel.disabled = true;
+    pickerError.hidden = true;
+    try {
+      const now = new Date().toISOString();
+      for (const trackId of trackIds) {
+        const { data: existing, error: readError } = await supabase.from("picks")
+          .select("id").eq("track_id", trackId).limit(1).maybeSingle();
+        if (readError) throw readError;
+        if (existing) continue;
 
-    // Create picks for each selected track
-    const now = new Date().toISOString();
-    for (const trackId of trackIds) {
-      const { data: existing } = await supabase
-        .from("picks")
-        .select("id")
-        .eq("track_id", trackId)
-        .maybeSingle();
-
-      if (!existing) {
-        await supabase.from("picks").insert({
+        const { error } = await supabase.from("picks").insert({
           track_id: trackId,
           status: "kept",
           kept_at: now,
@@ -375,16 +386,22 @@ function showTrackPicker(container: HTMLElement, album: DeckAlbum) {
           favorite: album.listedTrack?.id === trackId && album.listedTrack.favorite,
           next_revisit_at: new Date(Date.now() + REVISIT_DAYS[0] * 86_400_000).toISOString(),
         });
+        if (error) throw error;
       }
+      const { error } = await supabase.from("entries").update({
+        status: "kept",
+        decided_at: now,
+      }).eq("id", album.entry.id);
+      if (error) throw error;
+
+      picker.hidden = true;
+      picker.innerHTML = "";
+      onKept();
+    } catch {
+      pickerError.textContent = "Couldn’t save all selected tracks. Try again.";
+      pickerError.hidden = false;
+      confirm.disabled = cancel.disabled = false;
     }
-
-    player.stop();
-    picker.hidden = true;
-    picker.innerHTML = "";
-
-    // Remove the album card
-    const card = container.querySelector(`[data-release-id="${album.release.id}"]`);
-    card?.remove();
   });
 }
 

@@ -59,7 +59,19 @@ export async function searchTrack(artist: string, track: string, albumTitle?: st
     (!albumTitle || (result.album && releaseKey(artist, result.album.title) === releaseKey(artist, albumTitle))),
   ) || null;
 }
-
+export async function albumTracklist(albumId: number) {
+  const tracks: DeezerTrackResult[] = [];
+  const pageSize = 100;
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await jsonp<{ data?: DeezerTrackResult[]; next?: string; total?: number }>(
+      `https://api.deezer.com/album/${albumId}/tracks?index=${offset}&limit=${pageSize}`,
+    );
+    if (!page?.data || page.data.some((track) => !Number.isSafeInteger(track.id) || !track.title?.trim())) return null;
+    tracks.push(...page.data);
+    if (!page.next && !((page.total ?? 0) > tracks.length)) return tracks.length ? tracks : null;
+    if (page.data.length < pageSize || tracks.length > 32767) return null;
+  }
+}
 
 export async function firstAlbumTrack(albumId: number) {
   const data = await jsonp<{ data: DeezerTrackResult[] }>(

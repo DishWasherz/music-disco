@@ -1,6 +1,7 @@
-import { deckListTrack, listedTrackFirst, catalogSearchUrl } from "../deck-list-import";
+import { deckListTrack, catalogSearchUrl } from "../deck-list-import";
 import { escapeMarkup } from "../escape-markup";
-import { uniqueAlbumTracks } from "../album-tracks";
+import { renderFullTracklist } from "../full-tracklist";
+import { previewQueue, tracksToTry, uniqueAlbumTracks } from "../album-tracks";
 import { supabase } from "../supabase";
 import { getActiveTab, navigate } from "../router";
 import { returnToCrate } from "../crate-navigation";
@@ -60,9 +61,11 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
   }
 
   const r = release as Release;
-  const trackList = uniqueAlbumTracks((tracks || []) as Track[]);
   const rawMentions = (mentions || []) as Mention[];
   const listedTrack = deckListTrack(rawMentions);
+  const trackList = uniqueAlbumTracks((tracks || []) as Track[], listedTrack?.id);
+  const suggestions = tracksToTry(trackList, listedTrack?.id, rawMentions.some((mention) => mention.source === "nova"));
+  const queue = previewQueue(trackList);
   const mentionList = dedupeMentions(rawMentions);
   const e = entry as Entry | null;
 
@@ -101,8 +104,9 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
   const tracksHTML = trackList.length
     ? `<section class="record-section">
         <h3>Tracks to try</h3>
+        ${queue.length ? '<button class="play-all-btn" id="record-play-all">Play all previews</button>' : ""}
         <ul class="track-list" id="track-list">
-          ${listedTrackFirst(trackList, listedTrack?.id).map((t) => `
+          ${suggestions.map((t) => `
             <li class="track-item" data-track-id="${t.id}">
               <button class="track-play preview-toggle" data-track-id="${t.id}" data-deezer-id="${t.deezer_track_id || ""}" ${!t.deezer_track_id ? "disabled" : ""}><span class="preview-icon" aria-hidden="true"></span></button>
               <span class="track-title">${escapeMarkup(t.title)}</span>
@@ -110,6 +114,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
             </li>
           `).join("")}
         </ul>
+        ${renderFullTracklist(trackList)}
       </section>`
     : "";
 
@@ -166,9 +171,11 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     });
   });
 
+  player.setQueue(queue);
+  container.querySelector("#record-play-all")?.addEventListener("click", () => void player.playQueue());
   container.querySelectorAll<HTMLButtonElement>(".track-play").forEach((button) => {
     const title = button.closest(".track-item")?.querySelector(".track-title")?.textContent ?? "preview";
-    bindPreviewButton(button, title);
+    bindPreviewButton(button, title, true);
   });
   const updatePlayback = () => updatePreviewButtons(container);
   player.onChange(updatePlayback);

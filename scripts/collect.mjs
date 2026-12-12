@@ -12,7 +12,8 @@ import { createClient } from "@supabase/supabase-js";
 import { asDate, publicationDate } from "./mention-dates.mjs";
 import { findMatchingRelease, readRows, releaseKey } from "../src/release-matching.mjs";
 import { classifyGenres, isGenreExempt, qobuzGenres } from "./genres.mjs";
-import { fetchDeezerTracklist, saveDeezerTracklist } from "./deezer-tracklists.mjs";
+import { fetchDeezerTracklist } from "./deezer-tracklists.mjs";
+import { saveDeezerTracklist } from "../src/deezer-track-storage.mjs";
 import { auditCollectorData } from "./audit-collector-data.mjs";
 
 import {

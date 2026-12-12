@@ -4,7 +4,8 @@ let wasPlaying = false;
 let requestId = 0;
 let pendingTrackId: string | null = null;
 let onChangeCallback: (() => void) | null = null;
-let queue: Array<{ trackId: string; deezerTrackId: number }> = [];
+type Preview = { trackId: string; deezerTrackId: number };
+let queue: Preview[] = [];
 let queueIndex = -1;
 
 const previewCache = new Map<number, { url: string; fetchedAt: number }>();
@@ -12,7 +13,7 @@ const CACHE_TTL = 30 * 60 * 1000; // 30 minutes
 
 function fetchPreviewJsonp(deezerTrackId: number): Promise<string | null> {
   return new Promise((resolve) => {
-    const cbName = `_dz_${deezerTrackId}_${Date.now()}`;
+    const cbName = `_dz_${deezerTrackId}_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const script = document.createElement("script");
     const timeout = setTimeout(() => {
       cleanup();
@@ -92,21 +93,27 @@ async function startTrack(trackId: string, deezerTrackId: number) {
   notify();
 
   const url = await getPreviewUrl(deezerTrackId);
-  if (request !== requestId) return;
+  if (request !== requestId) return "cancelled";
   pendingTrackId = null;
-  if (!url) return;
+  if (!url) return "unavailable";
 
   audio.src = url;
   currentTrackId = trackId;
   wasPlaying = true;
   await playAudio(request);
+  return "attempted";
 }
 
-export async function play(trackId: string, deezerTrackId: number) {
+export async function play(trackId: string, deezerTrackId: number, continueInQueue = false) {
   if (pendingTrackId === trackId) return;
   if (currentTrackId !== trackId) {
-    queueIndex = -1;
-    await startTrack(trackId, deezerTrackId);
+    const index = continueInQueue ? queue.findIndex((track) => track.deezerTrackId === deezerTrackId) : -1;
+    if (index >= 0) {
+      await playQueue(index, { trackId, deezerTrackId });
+    } else {
+      queueIndex = -1;
+      await startTrack(trackId, deezerTrackId);
+    }
     return;
   }
 
@@ -121,16 +128,25 @@ export async function play(trackId: string, deezerTrackId: number) {
   }
 }
 
-export function setQueue(tracks: Array<{ trackId: string; deezerTrackId: number }>) {
-  queue = tracks;
+export function setQueue(tracks: Preview[]) {
+  const seen = new Set<number>();
+  queue = tracks.filter(({ deezerTrackId }) => {
+    if (seen.has(deezerTrackId)) return false;
+    seen.add(deezerTrackId);
+    return true;
+  });
   queueIndex = -1;
 }
 
-export async function playQueue(startIndex = 0) {
-  const track = queue[startIndex];
-  if (!track) return;
-  queueIndex = startIndex;
-  await startTrack(track.trackId, track.deezerTrackId);
+export async function playQueue(startIndex = 0, selected?: Preview) {
+  const currentQueue = queue;
+  for (let index = startIndex; index < currentQueue.length && currentQueue === queue; index++) {
+    const track = index === startIndex && selected ? selected : currentQueue[index];
+    queueIndex = index;
+    const result = await startTrack(track.trackId, track.deezerTrackId);
+    if (result !== "unavailable") return;
+  }
+  if (currentQueue === queue) queueIndex = -1;
 }
 
 export function stop() {

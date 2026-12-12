@@ -1,10 +1,10 @@
 import { getCurrentTrackId, isPlaying, play } from "./player";
 
-export function bindPreviewButton(button: HTMLButtonElement, title: string) {
+export function bindPreviewButton(button: HTMLButtonElement, title: string, continueInQueue = false) {
   button.dataset.previewTitle = title;
   button.addEventListener("click", () => {
     const { trackId, deezerId } = button.dataset;
-    if (trackId && deezerId) void play(trackId, Number(deezerId));
+    if (trackId && deezerId) void play(trackId, Number(deezerId), continueInQueue);
   });
 }
 

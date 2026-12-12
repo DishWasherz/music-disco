@@ -30,16 +30,17 @@ const lists = [
     "https://www.roughtrade.com/gb/albums-of-the-year-2026",
   ]),
   list("The Line of Best Fit", "The Line of Best Fit ranking", [
+    "https://www.thelineofbestfit.com/features/listomania/the-best-albums-of-2026",
     "https://www.thelineofbestfit.com/features/listomania/best-albums-of-2026",
     "https://www.thelineofbestfit.com/features/listomania/best-albums-2026",
   ]),
   list("The Line of Best Fit", "The Line of Best Fit staff picks", [
     "https://www.thelineofbestfit.com/features/listomania/underappreciated-albums-2026",
   ]),
-  list("Aquarium Drunkard", "Aquarium Drunkard year-end", [
-    "https://aquariumdrunkard.com/2026/12/best-of-2026/",
-    "https://aquariumdrunkard.com/tag/best-of-2026/",
-  ]),
+  {
+    ...list("Aquarium Drunkard", "Aquarium Drunkard year-end", []),
+    discover: discoverAquariumList,
+  },
   ...Array.from({ length: 4 }, (_, index) => {
     const part = index + 1;
     return list("New Bands for Old Heads", `New Bands for Old Heads part ${part}`, [
@@ -103,9 +104,28 @@ async function qobuzPicks(doc, url, loadPage) {
   return albums;
 }
 
+async function discoverAquariumList(loadPage) {
+  const search = "https://aquariumdrunkard.com/?s=2026+year+in+review";
+  const { doc } = await loadPage(search);
+  return [...new Set(doc.querySelectorAll("a[href]").flatMap((anchor) => {
+    const url = publicUrl(anchor.getAttribute("href"), search, (host) => host === "aquariumdrunkard.com");
+    return url && /^\/(?:2026\/12|2027\/01)\/\d{2}\/[^/]*(?:2026[^/]*year-in-review|year-in-review[^/]*2026)\/?$/.test(url.pathname)
+      ? [url.href] : [];
+  }))];
+}
+
 async function readList(definition, loadPage, savedQobuz) {
   const failures = [];
-  for (const candidate of definition.urls) {
+  let urls = definition.urls;
+  if (definition.discover) {
+    try {
+      urls = [...urls, ...await definition.discover(loadPage)];
+      if (!urls.length) failures.push("No published year-end article found");
+    } catch (error) {
+      failures.push(error.message);
+    }
+  }
+  for (const candidate of urls) {
     try {
       const { doc, url } = await loadPage(candidate);
       const pageTitle = doc.querySelector("h1")?.text || doc.querySelector("title")?.text || "";

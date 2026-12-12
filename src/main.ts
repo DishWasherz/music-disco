@@ -3,6 +3,7 @@ import { supabase } from "./supabase";
 import { route, navigate, start, clearRoutes, getActiveTab, getCurrentPath } from "./router";
 import { renderCrate } from "./screens/crate";
 import { renderRecord } from "./screens/record";
+import { renderRoundup } from "./screens/roundup";
 import { renderOnDeck } from "./screens/ondeck";
 import { renderJournal } from "./screens/journal";
 import { renderAddReco } from "./screens/addreco";
@@ -93,6 +94,7 @@ function renderApp(_session: Session) {
   // Routes
   route("/crate", () => renderCrate(screen));
   route("/record/:id", ({ id }) => renderRecord(screen, id));
+  route("/roundup/:id", ({ id }) => renderRoundup(screen, id));
   route("/on-deck", () => renderOnDeck(screen));
   route("/journal", () => renderJournal(screen));
   route("/add-reco", () => renderAddReco(screen));

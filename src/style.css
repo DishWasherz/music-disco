@@ -1110,3 +1110,54 @@ button.sc-count { cursor: pointer; color: var(--cobalt); font-weight: 600; }
   color: rgba(20,17,15,0.4);
   margin-bottom: 0.5rem;
 }
+
+.roundup-card .sticker { align-self: flex-start; margin-top: 0.3rem; }
+.roundup-covers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  overflow: hidden;
+  border-radius: 8px;
+  width: 100%;
+}
+.roundup-cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 4px;
+  background: #e7decb;
+}
+.roundup-count { color: #57524b; font-size: 0.8rem; }
+.roundup-albums { display: grid; gap: 0.75rem; list-style: none; }
+.roundup-album {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 0.75rem;
+  background: var(--white);
+  border-radius: 8px;
+}
+.roundup-album-info { min-width: 0; }
+.roundup-album-title { display: block; }
+.roundup-genre, .roundup-summary, .roundup-status { margin-top: 0.35rem; font-size: 0.85rem; }
+.roundup-genre {
+  display: inline-block;
+  padding: 0.15rem 0.4rem;
+  border-radius: 4px;
+  background: #e9edff;
+}
+.roundup-pull {
+  margin-top: 0.6rem;
+  min-height: 44px;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  color: var(--cobalt);
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.roundup-pull:disabled { color: #57524b; border-color: #d7d0c3; cursor: default; }
+.roundup-status:empty { display: none; }

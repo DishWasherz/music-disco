@@ -1,5 +1,7 @@
 import { supabase } from "../supabase";
 import { navigate } from "../router";
+import { crateBucket } from "../crate-rules.mjs";
+import { renderRoundupCard, roundupAlbums, type Roundup } from "./roundup";
 import { getCratePosition, openCrateRecord, type CratePosition } from "../crate-navigation";
 import type { Release, Entry, Mention } from "../types";
 
@@ -184,20 +186,23 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
     );
   }
 
-  const { data: entries, error } = await query
-    .order("decided_at", { ascending: false })
-    .limit(1000);
+  const [entryRows, roundupRows] = await Promise.all([
+    query.order("decided_at", { ascending: false }).limit(1000),
+    enabledSourceIds.has("qobuz_roundup")
+      ? supabase.from("dossiers")
+        .select("id, title, url, published_on, mentions(context, summary, release:releases(id, artist, title, cover_url, genre, created_at))")
+        .eq("type", "roundup").eq("mentions.source", "qobuz")
+        .order("published_on", { ascending: filters.sort === "oldest", nullsFirst: false })
+        .overrideTypes<Roundup[], { merge: false }>()
+      : { data: [], error: null },
+  ]);
+  const entries = entryRows.data ?? [];
+  const { error } = entryRows;
 
   if (loadId !== albumLoadId || !grid.isConnected) return;
 
   if (error) {
     grid.innerHTML = `<p class="error">${error.message}</p>`;
-    return;
-  }
-
-  if (!entries?.length) {
-    grid.innerHTML = '<p class="empty">No records in the crate yet.</p>';
-    renderFilterOptions(container, [], new Map());
     return;
   }
 
@@ -211,15 +216,20 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
 
   let filtered = entries as Array<Entry & { release: Release }>;
 
-  // When filter: recent vs backlog based on latest mention date
-  filtered = filtered.filter((e) => {
-    const ms = mentionsByRelease.get(e.release_id) || [];
-    const latestMention = ms.reduce((latest, m) => {
-      const d = m.published_on || "";
-      return d > latest ? d : latest;
-    }, "");
-    const isRecent = latestMention >= cutoff && latestMention <= today;
-    return filters.when === "recent" ? isRecent : !isRecent;
+  filtered = filtered.filter((entry) =>
+    crateBucket(mentionsByRelease.get(entry.release_id) || [], cutoff, today) === filters.when);
+  const roundups = (roundupRows.data || []).filter((roundup) => {
+    if (filters.source && filters.source !== "qobuz") return false;
+    if (filters.kind !== "all" && filters.kind !== "new") return false;
+    const date = roundup.published_on ?? "";
+    const recent = date >= cutoff && date <= today;
+    if (recent !== (filters.when === "recent")) return false;
+    const albums = roundupAlbums(roundup);
+    if (!albums.length) return false;
+    if (filters.genre && !albums.some(({ release }) => release.genre === filters.genre)) return false;
+    const search = filters.search.toLowerCase();
+    return !search || roundup.title.toLowerCase().includes(search) || albums.some(({ release }) =>
+      release.artist.toLowerCase().includes(search) || release.title.toLowerCase().includes(search));
   });
 
   // Kind filter
@@ -270,12 +280,12 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
   renderFilterOptions(container, entries as Array<Entry & { release: Release }>, mentionsByRelease, enabledMentionSources);
   renderActiveFilters(container);
 
-  if (!filtered.length) {
+  if (!filtered.length && !roundups.length) {
     grid.innerHTML = '<p class="empty">No records match these filters.</p>';
     return;
   }
 
-  grid.innerHTML = "";
+  grid.replaceChildren(...roundups.map(renderRoundupCard));
   for (const entry of filtered) {
     const r = entry.release;
     if (!r) continue;
@@ -285,7 +295,7 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
     card.className = "crate-card";
     card.dataset.entryId = entry.id;
     card.addEventListener("click", () => {
-      const cards = [...grid.querySelectorAll<HTMLButtonElement>(".crate-card")];
+      const cards = [...grid.querySelectorAll<HTMLButtonElement>(".crate-card[data-entry-id]")];
       const index = cards.indexOf(card);
       openCrateRecord(r.id, {
         entryId: entry.id,
@@ -337,7 +347,7 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
   }
 
   if (position) {
-    const cards = [...grid.querySelectorAll<HTMLButtonElement>(".crate-card")];
+    const cards = [...grid.querySelectorAll<HTMLButtonElement>(".crate-card[data-entry-id]")];
     const anchor = cards.find((card) => card.dataset.entryId === position.entryId)
       ?? cards.find((card) => card.dataset.entryId === position.nextEntryId)
       ?? cards[Math.min(position.index, cards.length - 1)];

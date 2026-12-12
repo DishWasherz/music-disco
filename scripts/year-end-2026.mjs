@@ -5,13 +5,13 @@ import { pathToFileURL } from "node:url";
 import { parse } from "node-html-parser";
 import { createClient } from "@supabase/supabase-js";
 import { findMatchingRelease, readRows, releaseKey } from "../src/release-matching.mjs";
+import { YEAR_END_DOSSIER_URL as QOBUZ_LIST, YEAR_END_TITLE } from "../src/year-end-card.mjs";
 import { saveDeezerTracklist } from "../src/deezer-track-storage.mjs";
 import { findDeezerAlbum, fetchDeezerTracklist } from "./deezer-tracklists.mjs";
 import { classifyGenres, qobuzGenres } from "./genres.mjs";
 import { publicationDate } from "./mention-dates.mjs";
 import { bandcampAlbumLinks, publicUrl, qobuzAlbumCards, qobuzAlbumPage } from "./source-parsers.mjs";
 
-const QOBUZ_LIST = "https://www.qobuz.com/fr-fr/magazine/story/2026/12/10/les-meilleurs-albums-de-lannee-2026/";
 const TODAY = new Date().toISOString().slice(0, 10);
 const PAGE_HEADERS = { "User-Agent": "music-disco-collector/1.0" };
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -236,7 +236,7 @@ export async function planYearEnd(client, definitions = lists, loadPage = fetchP
       existingClippings: 0, reusedClippings: 0, status: result.status };
     report.push(row);
     const seen = new Set();
-    for (const album of result.albums) {
+    for (const [position, album] of result.albums.entries()) {
       const key = releaseKey(album.artist, album.title);
       if (!key || seen.has(key)) continue;
       seen.add(key);
@@ -245,7 +245,10 @@ export async function planYearEnd(client, definitions = lists, loadPage = fetchP
       const item = byAlbum.get(key);
       if (!item.qobuzUrl && album.qobuzUrl) item.qobuzUrl = album.qobuzUrl;
       if (!item.bandcampUrl && album.bandcampUrl) item.bandcampUrl = album.bandcampUrl;
-      item.lists.push({ url: result.url, date: result.date, row });
+      item.lists.push({
+        url: result.url, date: result.date, row,
+        rank: album.fromSavedClipping ? null : position + 1,
+      });
     }
   }
 
@@ -262,7 +265,7 @@ export async function planYearEnd(client, definitions = lists, loadPage = fetchP
         continue;
       }
       const existing = await findMatchingRelease(client, metadata.deezerAlbumId, item.artist, item.title, releases);
-      const mentions = existing ? await readRows(client, "mentions", "id, source, url",
+      const mentions = existing ? await readRows(client, "mentions", "id, source, kind, url, dossier_id, context, published_on",
         (query) => query.eq("release_id", existing.id).in("source", ["year_end", "qobuz"])) : [];
       const annual = new Map(mentions.filter((row) => row.source === "year_end" && row.url)
         .map((row) => [canonicalUrl(row.url), row]));
@@ -274,15 +277,16 @@ export async function planYearEnd(client, definitions = lists, loadPage = fetchP
         entry.row.eligible++;
         if (!metadata.genreAvailable && !existing?.genre) entry.row.genreUnverified++;
         const url = canonicalUrl(entry.url);
-        if (annual.has(url) || plannedUrls.has(url)) {
-          entry.row.existingClippings++;
-          continue;
-        }
-        plannedUrls.add(url);
-        const prior = legacy.get(url);
-        if (prior) entry.row.reusedClippings++;
+        const current = annual.get(url);
+        if (current || plannedUrls.has(url)) entry.row.existingClippings++;
+        else if (legacy.has(url)) entry.row.reusedClippings++;
         else entry.row.newClippings++;
-        clippings.push({ url: entry.url, date: entry.date, name: entry.row.list, prior });
+        if (plannedUrls.has(url)) continue;
+        plannedUrls.add(url);
+        clippings.push({
+          url: current?.url || entry.url, date: entry.date, name: entry.row.list, rank: entry.rank,
+          current,
+        });
       }
       planned.push({ ...item, ...metadata, existing, clippings });
     }
@@ -290,7 +294,28 @@ export async function planYearEnd(client, definitions = lists, loadPage = fetchP
   return { report, planned };
 }
 
+async function yearEndDossier(client) {
+  const lookup = () => client.from("dossiers").select("id")
+    .eq("type", "roundup").eq("url", QOBUZ_LIST).maybeSingle();
+  const { data: existing, error: readError } = await lookup();
+  if (readError) throw readError;
+  if (existing) return existing.id;
+
+  const { data, error } = await client.from("dossiers").insert({
+    type: "roundup", title: YEAR_END_TITLE, url: QOBUZ_LIST, published_on: TODAY,
+  }).select("id").single();
+  if (error?.code === "23505") {
+    const { data: found, error: lookupError } = await lookup();
+    if (lookupError) throw lookupError;
+    if (found) return found.id;
+  }
+  if (error) throw error;
+  return data.id;
+}
+
 export async function applyYearEnd(client, planned) {
+  if (!planned.length) return;
+  const dossierId = await yearEndDossier(client);
   for (const item of planned) {
     let releaseId = item.existing?.id;
     if (!releaseId) {
@@ -312,22 +337,16 @@ export async function applyYearEnd(client, planned) {
     }
 
     for (const clipping of item.clippings) {
-      if (clipping.prior) {
-        const { error } = await client.from("mentions").update({
-          source: "year_end", kind: clipping.name,
-          ...(clipping.date ? { published_on: clipping.date } : {}),
-        }).eq("id", clipping.prior.id).eq("source", "qobuz");
-        if (error && error.code !== "23505") throw error;
-        continue;
-      }
-      const { error } = await client.from("mentions").upsert({
-        release_id: releaseId, source: "year_end", kind: clipping.name, url: clipping.url, published_on: clipping.date,
-      }, { onConflict: "release_id,source,url", ignoreDuplicates: true });
-      if (error) throw error;
-    }
+      const current = clipping.current;
+      const context = clipping.rank ? `year-end-rank:${clipping.rank}` : current?.context;
+      const publishedOn = clipping.date || current?.published_on || null;
+      if (current?.dossier_id === dossierId && current.kind === clipping.name && (current.context ?? null) === (context ?? null) &&
+        current.published_on === publishedOn) continue;
 
-    if (!item.existing?.entries?.length) {
-      const { error } = await client.rpc("ensure_crate_entry", { target_release: releaseId });
+      const { error } = await client.from("mentions").upsert({
+        release_id: releaseId, dossier_id: dossierId, source: "year_end", kind: clipping.name,
+        url: clipping.url, published_on: publishedOn, ...(context ? { context } : {}),
+      }, { onConflict: "release_id,source,url" });
       if (error) throw error;
     }
   }
@@ -355,8 +374,9 @@ function printReport({ report, planned }, apply) {
   console.log("Counts by list");
   console.table(report);
   console.log(JSON.stringify({
-    eligibleAlbums: planned.length, newAlbums: planned.filter((item) => !item.existing).length,
-    existingAlbums: planned.filter((item) => item.existing).length,
+    albumsOnYearEndCard: planned.length,
+    alreadyInApp: planned.filter((item) => item.existing).length,
+    newToApp: planned.filter((item) => !item.existing).length,
   }));
 }
 

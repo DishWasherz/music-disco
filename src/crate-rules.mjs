@@ -1,3 +1,5 @@
+import { isYearEndListMention } from "./year-end-card.mjs";
+
 const months = {
   janvier: "January", fevrier: "February", mars: "March", avril: "April",
   mai: "May", juin: "June", juillet: "July", aout: "August",
@@ -21,13 +23,14 @@ export function isMonthlyRoundupMention(mention) {
 }
 
 export function crateBucket(mentions, cutoff, today) {
-  if (mentions.length && mentions.every(isMonthlyRoundupMention)) return null;
-  const countsAsTelerama3T = mentions.length > 0 && mentions.every((mention) =>
+  const crateMentions = mentions.filter((mention) => !isYearEndListMention(mention));
+  if (mentions.length && crateMentions.every(isMonthlyRoundupMention)) return null;
+  const countsAsTelerama3T = crateMentions.length > 0 && crateMentions.every((mention) =>
     mention.source === "telerama" && mention.grade?.trim().toUpperCase() === "3T"
   );
   if (countsAsTelerama3T) return "backlog";
 
-  const latest = mentions.reduce((date, mention) =>
+  const latest = crateMentions.reduce((date, mention) =>
     mention.published_on && mention.published_on > date ? mention.published_on : date, "");
   return latest >= cutoff && latest <= today ? "recent" : "backlog";
 }

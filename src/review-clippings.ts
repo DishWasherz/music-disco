@@ -12,6 +12,7 @@ export function appendReviewClippings(container: Element, mentions: Mention[]) {
     const name = source === "telerama" ? "Télérama"
       : source === "qobuz" ? "Qobuz"
       : source === "bandcamp" ? "Bandcamp Daily"
+      : source === "year_end" ? mention.kind || "Year-end 2026"
       : SOURCES_BY_ID.get(source)?.label;
     if (!name) continue;
 

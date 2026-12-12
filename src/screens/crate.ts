@@ -1,7 +1,8 @@
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import { crateBucket } from "../crate-rules.mjs";
-import { renderRoundupCard, roundupAlbums, type Roundup } from "./roundup";
+import { isYearEndListMention } from "../year-end-card.mjs";
+import { isYearEndRoundup, renderRoundupCard, roundupAlbums, type Roundup } from "./roundup";
 import { getCratePosition, openCrateRecord, type CratePosition } from "../crate-navigation";
 import type { Release, Entry, Mention } from "../types";
 
@@ -188,10 +189,10 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
 
   const [entryRows, roundupRows] = await Promise.all([
     query.order("decided_at", { ascending: false }).limit(1000),
-    enabledSourceIds.has("qobuz_roundup")
+    enabledSourceIds.has("qobuz_roundup") || enabledSourceIds.has("year_end_2026")
       ? supabase.from("dossiers")
-        .select("id, title, url, published_on, mentions(context, summary, release:releases(id, artist, title, cover_url, genre, created_at))")
-        .eq("type", "roundup").eq("mentions.source", "qobuz")
+        .select("id, title, url, published_on, mentions(context, summary, source, kind, url, release:releases(id, artist, title, cover_url, genre, created_at))")
+        .eq("type", "roundup").in("mentions.source", ["qobuz", "year_end"])
         .order("published_on", { ascending: filters.sort === "oldest", nullsFirst: false })
         .overrideTypes<Roundup[], { merge: false }>()
       : { data: [], error: null },
@@ -218,8 +219,11 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
 
   filtered = filtered.filter((entry) =>
     crateBucket(mentionsByRelease.get(entry.release_id) || [], cutoff, today) === filters.when);
-  const roundups = (roundupRows.data || []).filter((roundup) => {
-    if (filters.source && filters.source !== "qobuz") return false;
+  const availableRoundups = (roundupRows.data || []).filter((roundup) =>
+    enabledSourceIds.has(isYearEndRoundup(roundup) ? "year_end_2026" : "qobuz_roundup") && roundupAlbums(roundup).length,
+  );
+  const roundups = availableRoundups.filter((roundup) => {
+    if (filters.source && filters.source !== (isYearEndRoundup(roundup) ? "year_end" : "qobuz")) return false;
     if (filters.kind !== "all" && filters.kind !== "new") return false;
     const date = roundup.published_on ?? "";
     const recent = date >= cutoff && date <= today;
@@ -256,7 +260,7 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
   // Hide records from disabled sources (unless also mentioned by an enabled source)
   filtered = filtered.filter((e) => {
     const ms = mentionsByRelease.get(e.release_id) || [];
-    return ms.some((m) => enabledMentionSources.has(m.source));
+    return ms.some((m) => enabledMentionSources.has(m.source) && !isYearEndListMention(m));
   });
 
   // Text search
@@ -277,7 +281,7 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
       : aDate.localeCompare(bDate);
   });
 
-  renderFilterOptions(container, entries as Array<Entry & { release: Release }>, mentionsByRelease, enabledMentionSources);
+  renderFilterOptions(container, entries as Array<Entry & { release: Release }>, mentionsByRelease, enabledMentionSources, availableRoundups);
   renderActiveFilters(container);
 
   if (!filtered.length && !roundups.length) {
@@ -310,7 +314,7 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
     const seenSources = new Set<string>();
     const stickers = releaseMentions
       .filter((m) => {
-        const key = m.source === "telerama" ? "telerama" : m.source === "qobuz" ? "qobuz" : `manual:${m.recommended_by}`;
+        const key = m.source === "year_end" ? "year_end" : m.source === "telerama" ? "telerama" : m.source === "qobuz" ? "qobuz" : `manual:${m.recommended_by}`;
         if (seenSources.has(key)) return false;
         seenSources.add(key);
         return true;
@@ -321,6 +325,9 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
         }
         if (m.source === "qobuz") {
           return `<span class="sticker qobuz">${m.kind?.split(" ")[0] || "Q"}</span>`;
+        }
+        if (m.source === "year_end") {
+          return '<span class="sticker year_end">Year-end</span>';
         }
         if (m.source === "manual") {
           return `<span class="sticker manual">${m.recommended_by || "Reco"}</span>`;
@@ -361,10 +368,17 @@ function renderFilterOptions(
   container: HTMLElement,
   entries: Array<Entry & { release: Release }>,
   mentionsByRelease: Map<string, Mention[]>,
-  enabledMentionSources?: Set<string>,
+  enabledMentionSources: Set<string>,
+  roundups: Roundup[],
 ) {
   const genres = new Set<string>();
   const sources = new Set<string>();
+  for (const roundup of roundups) {
+    sources.add(isYearEndRoundup(roundup) ? "year_end" : "qobuz");
+    for (const { release } of roundupAlbums(roundup)) {
+      if (release.genre) genres.add(release.genre);
+    }
+  }
 
   for (const e of entries) {
     if (e.release?.genre) genres.add(e.release.genre);

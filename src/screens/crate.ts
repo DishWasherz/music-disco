@@ -1,5 +1,6 @@
 import { supabase } from "../supabase";
 import { navigate } from "../router";
+import { getCratePosition, openCrateRecord, type CratePosition } from "../crate-navigation";
 import type { Release, Entry, Mention } from "../types";
 
 interface Filters {
@@ -42,8 +43,11 @@ function saveFilters(f: Filters) {
 
 let filters = loadFilters();
 filters.search = "";
+let albumLoadId = 0;
 
 export async function renderCrate(container: HTMLElement) {
+  const position = getCratePosition();
+  if (position) filters.search = position.search;
   container.innerHTML = `
     <header class="screen-header crate-header">
       <div class="header-row">
@@ -72,7 +76,7 @@ export async function renderCrate(container: HTMLElement) {
       <div class="filter-group" id="source-filters"></div>
     </div>
     <div class="crate-search-sort">
-      <input type="text" id="crate-search" class="crate-search" placeholder="Search artist or album..." value="${filters.search}" />
+      <input type="text" id="crate-search" class="crate-search" placeholder="Search artist or album..." />
       <button class="sort-btn" id="sort-toggle">${filters.sort === "newest" ? "Newest" : "Oldest"}</button>
     </div>
     <div class="active-filters" id="active-filters"></div>
@@ -95,9 +99,11 @@ export async function renderCrate(container: HTMLElement) {
   // Search
   let searchTimeout: ReturnType<typeof setTimeout>;
   const searchInput = container.querySelector<HTMLInputElement>("#crate-search")!;
+  searchInput.value = filters.search;
   searchInput.addEventListener("input", () => {
     clearTimeout(searchTimeout);
     searchTimeout = setTimeout(() => {
+      if (!searchInput.isConnected) return;
       filters.search = searchInput.value.trim();
       saveFilters(filters);
       loadAlbums(container);
@@ -130,10 +136,12 @@ export async function renderCrate(container: HTMLElement) {
     });
   });
 
-  await loadAlbums(container);
+  if (!position) window.scrollTo(0, 0);
+  await loadAlbums(container, position);
 }
 
-async function loadAlbums(container: HTMLElement) {
+async function loadAlbums(container: HTMLElement, position?: CratePosition) {
+  const loadId = ++albumLoadId;
   const grid = container.querySelector<HTMLDivElement>("#crate-grid")!;
   grid.innerHTML = '<p class="loading">Loading...</p>';
 
@@ -179,6 +187,8 @@ async function loadAlbums(container: HTMLElement) {
   const { data: entries, error } = await query
     .order("decided_at", { ascending: false })
     .limit(1000);
+
+  if (loadId !== albumLoadId || !grid.isConnected) return;
 
   if (error) {
     grid.innerHTML = `<p class="error">${error.message}</p>`;
@@ -273,7 +283,19 @@ async function loadAlbums(container: HTMLElement) {
 
     const card = document.createElement("button");
     card.className = "crate-card";
-    card.addEventListener("click", () => navigate(`/record/${r.id}`));
+    card.dataset.entryId = entry.id;
+    card.addEventListener("click", () => {
+      const cards = [...grid.querySelectorAll<HTMLButtonElement>(".crate-card")];
+      const index = cards.indexOf(card);
+      openCrateRecord(r.id, {
+        entryId: entry.id,
+        nextEntryId: cards[index + 1]?.dataset.entryId,
+        index,
+        offset: card.getBoundingClientRect().top,
+        scrollTop: window.scrollY,
+        search: filters.search,
+      });
+    });
 
     const seenSources = new Set<string>();
     const stickers = releaseMentions
@@ -312,6 +334,16 @@ async function loadAlbums(container: HTMLElement) {
     `;
 
     grid.appendChild(card);
+  }
+
+  if (position) {
+    const cards = [...grid.querySelectorAll<HTMLButtonElement>(".crate-card")];
+    const anchor = cards.find((card) => card.dataset.entryId === position.entryId)
+      ?? cards.find((card) => card.dataset.entryId === position.nextEntryId)
+      ?? cards[Math.min(position.index, cards.length - 1)];
+    window.scrollTo(0, anchor
+      ? window.scrollY + anchor.getBoundingClientRect().top - position.offset
+      : position.scrollTop);
   }
 }
 

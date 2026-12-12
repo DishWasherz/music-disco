@@ -1,6 +1,7 @@
 import { uniqueAlbumTracks } from "../album-tracks";
 import { supabase } from "../supabase";
 import { getActiveTab, navigate } from "../router";
+import { returnToCrate } from "../crate-navigation";
 import * as player from "../player";
 import { bindPreviewButton, updatePreviewButtons } from "../preview-controls";
 import { renderDigDeeper } from "../digdeeper";
@@ -138,6 +139,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
 
     <div id="dig-deeper-mount"></div>
 
+    <p id="decision-error" class="error" role="status" hidden></p>
     <div class="record-actions">
       <button class="action-btn not-for-me" id="btn-nope">Not for me</button>
       <button class="action-btn on-deck" id="btn-deck">Put on deck</button>
@@ -151,7 +153,9 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
 
   container.querySelector("#back-btn")!.addEventListener("click", () => {
     player.stop();
-    navigate(getActiveTab());
+    const tab = getActiveTab();
+    if (tab === "/crate") returnToCrate();
+    else navigate(tab);
   });
 
   container.querySelectorAll<HTMLButtonElement>(".tag").forEach((btn) => {
@@ -170,33 +174,37 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
   player.onChange(updatePlayback);
   updatePlayback();
 
-  container.querySelector("#btn-nope")!.addEventListener("click", async () => {
+  const notForMe = container.querySelector<HTMLButtonElement>("#btn-nope")!;
+  const putOnDeck = container.querySelector<HTMLButtonElement>("#btn-deck")!;
+  const decisionError = container.querySelector<HTMLElement>("#decision-error")!;
+  notForMe.addEventListener("click", () => void saveDecision("not_for_me"));
+  putOnDeck.addEventListener("click", () => void saveDecision("on_deck"));
+
+  async function saveDecision(status: "not_for_me" | "on_deck") {
+    const fromCrate = getActiveTab() === "/crate";
+    const values = {
+      status,
+      impressions: [...selectedTags],
+      decided_at: new Date().toISOString(),
+    };
+    notForMe.disabled = putOnDeck.disabled = true;
+    decisionError.hidden = true;
     player.stop();
-    await saveDecision("not_for_me");
-    navigate("/crate");
-  });
 
-  container.querySelector("#btn-deck")!.addEventListener("click", async () => {
-    player.stop();
-    await saveDecision("on_deck");
-    navigate("/on-deck");
-  });
+    try {
+      const change = e
+        ? supabase.from("entries").update(values).eq("id", e.id)
+        : supabase.from("entries").insert({ release_id: releaseId, ...values });
+      const { error } = await change.select("id").single();
+      if (error) throw error;
+      if (!putOnDeck.isConnected) return;
 
-  async function saveDecision(status: Entry["status"]) {
-    const impressions = [...selectedTags];
-
-    if (e) {
-      await supabase
-        .from("entries")
-        .update({ status, impressions, decided_at: new Date().toISOString() })
-        .eq("id", e.id);
-    } else {
-      await supabase.from("entries").insert({
-        release_id: releaseId,
-        status,
-        impressions,
-        decided_at: new Date().toISOString(),
-      });
+      if (fromCrate) returnToCrate();
+      else navigate(status === "on_deck" ? "/on-deck" : "/crate");
+    } catch {
+      decisionError.textContent = "Couldn’t save your decision. Try again.";
+      decisionError.hidden = false;
+      notForMe.disabled = putOnDeck.disabled = false;
     }
   }
 }

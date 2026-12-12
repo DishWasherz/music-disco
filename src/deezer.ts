@@ -28,6 +28,7 @@ export interface DeezerAlbumResult {
 }
 
 export interface DeezerTrackResult {
+  album?: DeezerAlbumResult;
   id: number;
   title: string;
   preview: string | null;
@@ -45,13 +46,24 @@ export async function searchAlbum(artist: string, title: string): Promise<Deezer
   return data.data.find((album) => key && releaseKey(album.artist?.name || "", album.title) === key) || null;
 }
 
-export async function searchTrack(artist: string, track: string): Promise<DeezerTrackResult | null> {
-  const q = `artist:"${artist}" track:"${track}"`;
+export async function searchTrack(artist: string, track: string, albumTitle?: string): Promise<DeezerTrackResult | null> {
+  const q = `artist:"${artist}" track:"${track}"${albumTitle ? ` album:"${albumTitle}"` : ""}`;
   const data = await jsonp<{ data: DeezerTrackResult[] }>(
     `https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=3`
   );
   if (!data?.data?.length) return null;
 
   const key = releaseKey(artist, track);
-  return data.data.find((result) => key && releaseKey(result.artist?.name || "", result.title) === key) || null;
+  return data.data.find((result) =>
+    key && releaseKey(result.artist?.name || "", result.title) === key &&
+    (!albumTitle || (result.album && releaseKey(artist, result.album.title) === releaseKey(artist, albumTitle))),
+  ) || null;
+}
+
+
+export async function firstAlbumTrack(albumId: number) {
+  const data = await jsonp<{ data: DeezerTrackResult[] }>(
+    `https://api.deezer.com/album/${albumId}/tracks?limit=1`,
+  );
+  return data?.data?.[0] ?? null;
 }

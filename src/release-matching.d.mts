@@ -10,3 +10,14 @@ export function findMatchingRelease(
   artist: string,
   title: string,
 ): Promise<{ id: string; entries: { id: string; status: string }[] } | null>;
+
+
+export function preferredRelease<T extends {
+  id: string;
+  created_at: string;
+  entries?: { status: string }[];
+}>(releases: T[]): T | null;
+
+export function readRows<T>(
+  client: SupabaseClient, table: string, columns: string,
+): Promise<T[]>;

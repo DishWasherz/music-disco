@@ -1,7 +1,10 @@
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import * as deezer from "../deezer";
-import { entryPriority, findMatchingRelease } from "../release-matching.mjs";
+import { entryPriority, findMatchingRelease, preferredRelease, readRows, releaseKey } from "../release-matching.mjs";
+
+import { escapeMarkup } from "../escape-markup";
+import { catalogSearchUrl } from "../deck-list-import";
 
 type Tab = "reco" | "paste" | "screenshot";
 let activeTab: Tab = "reco";
@@ -146,11 +149,13 @@ function renderPasteTab(tab: HTMLElement) {
       </section>
 
       <section class="reco-section">
-        <label class="paste-toggle-label">
-          <input type="checkbox" id="paste-entry-points" />
-          <span>These are already my entry points</span>
-        </label>
-        <p class="paste-hint">If on, lines go straight to the Journal as kept tracks (not the crate).</p>
+        <label for="paste-destination">Send to</label>
+        <select id="paste-destination" class="reco-input">
+          <option value="crate">Crate</option>
+          <option value="deck">On Deck</option>
+          <option value="kept">Already my entry points</option>
+        </select>
+        <button type="button" class="chip" id="paste-qobuz-chip" hidden>My Qobuz to-listen list</button>
       </section>
 
       <section class="reco-section">
@@ -164,75 +169,226 @@ function renderPasteTab(tab: HTMLElement) {
     </div>
   `;
 
-  tab.querySelector<HTMLButtonElement>("#paste-preview")!.addEventListener("click", () => {
-    const text = (tab.querySelector("#paste-input") as HTMLTextAreaElement).value;
-    const lines = text.split("\n").filter((l) => l.trim());
-    const previewList = tab.querySelector("#paste-preview-list")!;
+  const destination = tab.querySelector<HTMLSelectElement>("#paste-destination")!;
+  const source = tab.querySelector<HTMLInputElement>("#paste-source")!;
+  const input = tab.querySelector<HTMLTextAreaElement>("#paste-input")!;
+  const previewButton = tab.querySelector<HTMLButtonElement>("#paste-preview")!;
+  const sourceChip = tab.querySelector<HTMLButtonElement>("#paste-qobuz-chip")!;
+  const previewList = tab.querySelector<HTMLElement>("#paste-preview-list")!;
+  const msg = tab.querySelector<HTMLParagraphElement>("#paste-msg")!;
+  let previewVersion = 0;
 
-    if (!lines.length) {
-      previewList.innerHTML = '<p class="empty">No lines to import.</p>';
-      return;
-    }
+  function clearPreview() {
+    previewVersion++;
+    previewButton.disabled = false;
+    previewList.replaceChildren();
+    msg.textContent = "";
+  }
 
-    const parsed = lines.map((line) => {
+  sourceChip.addEventListener("click", () => { source.value = sourceChip.textContent!; });
+  destination.addEventListener("change", () => {
+    sourceChip.hidden = destination.value !== "deck";
+    clearPreview();
+  });
+  input.addEventListener("input", clearPreview);
+
+  previewButton.addEventListener("click", async () => {
+    const version = ++previewVersion;
+    previewList.replaceChildren();
+    const sendToDeck = destination.value === "deck";
+    const parsed: PasteLine[] = input.value.split("\n").flatMap((line) => {
       const trimmed = line.trim();
       const favorite = trimmed.endsWith("♥");
       const clean = favorite ? trimmed.slice(0, -1).trim() : trimmed;
-      const parts = clean.split(/\s*[–—]\s*|\s+-\s+/);
-      const artist = parts[0]?.trim() || "";
-      const track = parts[1]?.trim() || "";
-      const album = parts[2]?.trim() || null;
-      return { artist, track, album, favorite, enabled: true };
-    }).filter((p) => p.artist && p.track);
+      const [artist, track, album] = clean.split(/\s*[–—]\s*|\s+-\s+/).map((part) => part.trim());
+      return artist && track ? [{ artist, track, album: album || null, favorite }] : [];
+    });
+    let deckLines: DeckPasteLine[] = [];
+    if (!parsed.length) {
+      msg.textContent = "No tracks to import.";
+      return;
+    }
+    if (sendToDeck) {
+      previewButton.disabled = true;
+      msg.textContent = "Checking albums…";
+      try {
+        deckLines = await reviewDeckPaste(parsed);
+        if (version !== previewVersion) return;
+      } catch {
+        if (version !== previewVersion) return;
+        msg.textContent = "Couldn’t check your list. Try Preview again.";
+        return;
+      } finally {
+        if (version === previewVersion) previewButton.disabled = false;
+      }
+    }
 
+    msg.textContent = "";
     previewList.innerHTML = `
       <div class="paste-review">
         <p class="paste-count">${parsed.length} tracks found</p>
-        ${parsed.map((p, i) => `
-          <label class="paste-line">
-            <input type="checkbox" data-idx="${i}" checked />
-            <span>${p.artist} – ${p.track}${p.album ? ` – ${p.album}` : ""}${p.favorite ? " <span class='fav-mark'>♥</span>" : ""}</span>
-          </label>
-        `).join("")}
-        <button class="action-btn on-deck" id="paste-import">Import ${parsed.length} tracks</button>
+        ${parsed.map((item, index) => {
+          const deck = deckLines[index];
+          return `<div class="paste-review-row">
+            <label class="paste-line">
+              <input type="checkbox" data-index="${index}" ${deck?.skip ? "disabled" : "checked"} />
+              <span>${escapeMarkup(item.artist)} – ${escapeMarkup(item.track)}${item.album ? ` – ${escapeMarkup(item.album)}` : ""}${item.favorite ? " <span class='fav-mark'>♥</span>" : ""}</span>
+            </label>
+            <p class="paste-line-status" data-status="${index}">${deck?.skip ? skipLabel(deck.skip)
+              : deck && !deck.albumFound ? `Album not found · <a href="${catalogSearchUrl({ artist: item.artist, title: deck.title })}" target="_blank" rel="noopener">Search Qobuz</a>` : ""}</p>
+          </div>`;
+        }).join("")}
+        <button class="action-btn on-deck" id="paste-import"></button>
       </div>
     `;
 
-    // Track which lines are enabled
-    previewList.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        const idx = Number(cb.dataset.idx);
-        parsed[idx].enabled = cb.checked;
-        const count = parsed.filter((p) => p.enabled).length;
-        const btn = previewList.querySelector<HTMLButtonElement>("#paste-import");
-        if (btn) btn.textContent = `Import ${count} tracks`;
-      });
-    });
+    const checkboxes = [...previewList.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+    const button = previewList.querySelector<HTMLButtonElement>("#paste-import")!;
+    function updateImportButton() {
+      const count = checkboxes.filter((checkbox) => checkbox.checked).length;
+      button.textContent = `Import ${count} ${count === 1 ? "track" : "tracks"}`;
+      button.disabled = count === 0;
+    }
+    checkboxes.forEach((checkbox) => checkbox.addEventListener("change", updateImportButton));
+    updateImportButton();
 
-    previewList.querySelector<HTMLButtonElement>("#paste-import")!.addEventListener("click", async () => {
-      const sourceChip = (tab.querySelector("#paste-source") as HTMLInputElement).value.trim() || "Pasted list";
-      const isEntryPoints = (tab.querySelector("#paste-entry-points") as HTMLInputElement).checked;
-      const toImport = parsed.filter((p) => p.enabled);
-      const msg = tab.querySelector<HTMLParagraphElement>("#paste-msg")!;
-      const btn = previewList.querySelector<HTMLButtonElement>("#paste-import")!;
-      btn.disabled = true;
-      msg.textContent = `Importing 0/${toImport.length}...`;
-
-      let done = 0;
-      for (const item of toImport) {
+    button.addEventListener("click", async () => {
+      const selected = checkboxes.filter((checkbox) => checkbox.checked);
+      const recommendedBy = source.value.trim() || "Pasted list";
+      const isEntryPoints = destination.value === "kept";
+      const disabledDuringImport = [input, source, sourceChip, destination, previewButton, button];
+      disabledDuringImport.forEach((element) => { element.disabled = true; });
+      checkboxes.forEach((checkbox) => { checkbox.disabled = true; });
+      let added = 0;
+      let skipped = deckLines.filter((line) => line.skip).length;
+      let failed = 0;
+      for (const [offset, checkbox] of selected.entries()) {
+        const index = Number(checkbox.dataset.index);
+        const item = parsed[index];
+        const status = previewList.querySelector<HTMLElement>(`[data-status="${index}"]`)!;
+        msg.textContent = `Importing ${offset + 1} of ${selected.length}…`;
         try {
-          await importOneLine(item.artist, item.track, item.album, sourceChip, isEntryPoints, item.favorite);
-        } catch (err: any) {
-          console.warn(`Import failed for ${item.artist}: ${err.message}`);
+          const result = sendToDeck
+            ? await importToDeck(item, deckLines[index], recommendedBy)
+            : await importOneLine(item.artist, item.track, item.album, recommendedBy, isEntryPoints, item.favorite);
+          if (result === "kept" || result === "on_deck") {
+            skipped++;
+            status.textContent = skipLabel(result);
+          } else {
+            added++;
+            status.prepend(sendToDeck ? "Added to On Deck. " : "Imported. ");
+          }
+          checkbox.checked = false;
+          checkbox.dataset.processed = "true";
+        } catch {
+          failed++;
+          status.textContent = "Couldn’t import. Select it to retry.";
         }
-        done++;
-        msg.textContent = `Importing ${done}/${toImport.length}...`;
       }
-
-      msg.textContent = `Done! Imported ${done} tracks.`;
-      btn.textContent = "Done";
+      msg.textContent = `Imported ${added}.${skipped ? ` Skipped ${skipped}.` : ""}${failed ? ` Failed ${failed}.` : ""}`;
+      disabledDuringImport.forEach((element) => { element.disabled = false; });
+      for (const [index, checkbox] of checkboxes.entries()) {
+        checkbox.disabled = Boolean(deckLines[index]?.skip || checkbox.dataset.processed);
+      }
+      updateImportButton();
     });
   });
+}
+
+interface PasteLine {
+  artist: string;
+  track: string;
+  album: string | null;
+  favorite: boolean;
+}
+
+interface LocalRelease extends MatchedRelease {
+  artist: string;
+  title: string;
+  created_at: string;
+  deezer_album_id: number | null;
+}
+
+interface DeckPasteLine {
+  title: string;
+  release: LocalRelease | null;
+  albumMatch: deezer.DeezerAlbumResult | null;
+  trackMatch: deezer.DeezerTrackResult | null;
+  albumFound: boolean;
+  skip?: "kept" | "on_deck";
+}
+
+function skipLabel(status: "kept" | "on_deck") {
+  return status === "kept" ? "Skipped · Already kept" : "Skipped · Already On Deck";
+}
+
+async function reviewDeckPaste(items: PasteLine[]) {
+  const local = await readRows<LocalRelease>(supabase, "releases",
+    "id, artist, title, created_at, deezer_album_id, entries(id, status)");
+  const byKey = new Map<string, LocalRelease[]>();
+  for (const release of local) {
+    const key = releaseKey(release.artist, release.title);
+    if (!key) continue;
+    const matches = byKey.get(key) || [];
+    matches.push(release);
+    byKey.set(key, matches);
+  }
+  const lines: DeckPasteLine[] = [];
+  for (let index = 0; index < items.length; index += 5) {
+    lines.push(...await Promise.all(items.slice(index, index + 5).map(async (item) => {
+      const byTitle = (title: string) => preferredRelease(byKey.get(releaseKey(item.artist, title) || "") || []);
+      const known = byTitle(item.album || item.track);
+      let title = item.album || known?.title || item.track;
+      let release = known;
+      let albumMatch: deezer.DeezerAlbumResult | null = null;
+      let trackMatch: deezer.DeezerTrackResult | null = null;
+      if (!item.album && !known) {
+        trackMatch = await deezer.searchTrack(item.artist, item.track);
+        albumMatch = trackMatch?.album ?? null;
+        title = albumMatch?.title || title;
+        release = byTitle(title);
+      }
+      const statuses = release?.entries.map((entry) => entry.status) || [];
+      const skip: DeckPasteLine["skip"] = statuses.includes("kept") ? "kept" : statuses.includes("on_deck") ? "on_deck" : undefined;
+      if (skip) return { title, release, albumMatch, trackMatch, albumFound: true, skip };
+      if (!trackMatch) {
+        [albumMatch, trackMatch] = await Promise.all([
+          albumMatch || (release?.deezer_album_id ? null : deezer.searchAlbum(item.artist, title)),
+          deezer.searchTrack(item.artist, item.track, item.album || undefined),
+        ]);
+        if (!albumMatch && trackMatch?.album && item.album) albumMatch = trackMatch.album;
+      }
+      return { title, release, albumMatch, trackMatch, albumFound: Boolean(release?.deezer_album_id || albumMatch) };
+    })));
+  }
+  return lines;
+}
+
+async function importToDeck(item: PasteLine, match: DeckPasteLine, sourceChip: string) {
+  const albumId = match.release?.deezer_album_id || match.albumMatch?.id;
+  const [release, first] = await Promise.all([
+    match.release || findOrCreateRelease(item.artist, match.title, match.albumMatch),
+    albumId ? deezer.firstAlbumTrack(albumId) : null,
+  ]);
+  if (match.release && !match.release.deezer_album_id && match.albumMatch) {
+    const { error } = await supabase.from("releases").update({
+      deezer_album_id: match.albumMatch.id,
+      cover_url: match.albumMatch.cover_xl || match.albumMatch.cover_big || undefined,
+    }).eq("id", release.id).is("deezer_album_id", null);
+    if (error) throw error;
+  }
+  const { data, error } = await supabase.rpc("paste_album_on_deck", {
+    target_release: release.id,
+    track_title: item.track,
+    catalog_track: match.trackMatch?.id ?? null,
+    first_title: first?.title ?? null,
+    first_track: first?.id ?? null,
+    source_chip: sourceChip,
+    album_found: match.albumFound,
+    favorite: item.favorite,
+  });
+  if (error) throw error;
+  return data;
 }
 
 type ManualStatus = "new" | "on_deck" | "kept";

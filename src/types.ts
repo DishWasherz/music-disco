@@ -44,6 +44,7 @@ export interface Entry {
   status: "new" | "later" | "on_deck" | "not_for_me" | "kept" | "let_go";
   impressions: string[] | null;
   decided_at: string | null;
+  deck_position: number | null;
 }
 
 export interface Pick {

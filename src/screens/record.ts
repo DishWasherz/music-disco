@@ -1,3 +1,5 @@
+import { deckListTrack, listedTrackFirst, catalogSearchUrl } from "../deck-list-import";
+import { escapeMarkup } from "../escape-markup";
 import { uniqueAlbumTracks } from "../album-tracks";
 import { supabase } from "../supabase";
 import { getActiveTab, navigate } from "../router";
@@ -23,11 +25,6 @@ function safeHttpUrl(value: string | null) {
   } catch {
     return null;
   }
-}
-
-function escapeMarkup(text: string) {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
 function dedupeMentions(mentions: Mention[]): Mention[] {
@@ -64,7 +61,9 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
 
   const r = release as Release;
   const trackList = uniqueAlbumTracks((tracks || []) as Track[]);
-  const mentionList = dedupeMentions((mentions || []) as Mention[]);
+  const rawMentions = (mentions || []) as Mention[];
+  const listedTrack = deckListTrack(rawMentions);
+  const mentionList = dedupeMentions(rawMentions);
   const e = entry as Entry | null;
 
   const noteList = (notes || []) as Note[];
@@ -103,11 +102,11 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     ? `<section class="record-section">
         <h3>Tracks to try</h3>
         <ul class="track-list" id="track-list">
-          ${trackList.map((t) => `
+          ${listedTrackFirst(trackList, listedTrack?.id).map((t) => `
             <li class="track-item" data-track-id="${t.id}">
               <button class="track-play preview-toggle" data-track-id="${t.id}" data-deezer-id="${t.deezer_track_id || ""}" ${!t.deezer_track_id ? "disabled" : ""}><span class="preview-icon" aria-hidden="true"></span></button>
-              <span class="track-title">${t.title}</span>
-              ${t.cited_in_review ? '<span class="cited-badge">cited</span>' : ""}
+              <span class="track-title">${escapeMarkup(t.title)}</span>
+              ${t.id === listedTrack?.id ? '<span class="cited-badge">from your list</span>' : t.cited_in_review ? '<span class="cited-badge">cited</span>' : ""}
             </li>
           `).join("")}
         </ul>
@@ -117,12 +116,13 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
   container.innerHTML = `
     <button class="back-btn" id="back-btn">&larr; Back</button>
     <div class="record-cover">
-      ${r.cover_url ? `<img src="${r.cover_url}" alt="${r.artist} - ${r.title}" />` : '<div class="no-cover large"></div>'}
+      ${r.cover_url ? `<img src="${r.cover_url}" alt="${escapeMarkup(r.artist)} - ${escapeMarkup(r.title)}" />` : '<div class="no-cover large"></div>'}
     </div>
-    <h2 class="record-artist">${r.artist}</h2>
-    <h1 class="record-title">${r.title}</h1>
+    <h2 class="record-artist">${escapeMarkup(r.artist)}</h2>
+    <h1 class="record-title">${escapeMarkup(r.title)}</h1>
     ${r.genre && GENRE_COLORS[r.genre] ? `<span class="genre-tag" style="background:${GENRE_COLORS[r.genre]}">${r.genre}</span>` : ""}
     ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="open-link">Open in Qobuz</a>` : ""}
+    ${listedTrack?.notFound && !r.deezer_album_id ? `<p class="deck-catalog-status">Album not found · <a href="${catalogSearchUrl(r)}" target="_blank" rel="noopener">Search Qobuz</a></p>` : ""}
     ${mentionsHTML}
     ${tracksHTML}
 

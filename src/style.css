@@ -952,17 +952,17 @@ textarea.reco-input { resize: vertical; }
 
 /* paste tab */
 .paste-textarea { font-family: inherit; font-size: 0.85rem; min-height: 150px; }
-.paste-toggle-label {
-  display: flex; align-items: center; gap: 0.5rem; font-size: 0.9rem; cursor: pointer;
-}
-.paste-toggle-label input { accent-color: var(--cobalt); width: 18px; height: 18px; }
 .paste-hint { font-size: 0.75rem; color: rgba(20,17,15,0.4); margin-top: 0.25rem; }
 .paste-review { margin-top: 1rem; }
 .paste-count { font-size: 0.85rem; font-weight: 600; margin-bottom: 0.5rem; }
 .paste-line {
   display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.4rem 0;
-  border-bottom: 1px solid rgba(20,17,15,0.06); font-size: 0.8rem; cursor: pointer;
+  font-size: 0.8rem; cursor: pointer;
 }
+.paste-review-row { border-bottom: 1px solid rgba(20,17,15,0.1); }
+.paste-line-status { margin: 0 0 0.4rem 1.4rem; font-size: 0.8rem; }
+.paste-line-status:empty { display: none; }
+.deck-catalog-status { font-size: 0.85rem; margin: 0.5rem 0; }
 .paste-line input { accent-color: var(--cobalt); margin-top: 2px; flex-shrink: 0; }
 .fav-mark { color: var(--tomato); }
 .paste-review .action-btn { margin-top: 1rem; }

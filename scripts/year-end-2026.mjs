@@ -21,10 +21,10 @@ const list = (source, name, urls, albums = articlePicks) => ({ source, name, url
 const lists = [
   list("Bandcamp", "Bandcamp Best Albums", [
     "https://daily.bandcamp.com/best-of-2026/the-best-albums-of-2026",
-  ], bandcampAlbumLinks),
+  ], bandcampPicks),
   list("Bandcamp", "Bandcamp Other Notable Albums", [
     "https://daily.bandcamp.com/best-of-2026/other-notable-albums-of-2026",
-  ], bandcampAlbumLinks),
+  ], bandcampPicks),
   list("Rough Trade", "Rough Trade Albums of the Year", [
     "https://blog.roughtrade.com/albums-of-the-year-2026/",
     "https://www.roughtrade.com/gb/albums-of-the-year-2026",
@@ -84,6 +84,10 @@ function articlePicks(doc) {
     if (parts) picks.push({ artist: parts[1].trim(), title: parts[2].trim() });
   }
   return picks;
+}
+
+function bandcampPicks(doc, url) {
+  return bandcampAlbumLinks(doc, url).map(({ url: bandcampUrl, ...album }) => ({ ...album, bandcampUrl }));
 }
 
 async function qobuzPicks(doc, url, loadPage) {
@@ -163,7 +167,19 @@ async function albumMetadata(album, loadPage) {
   }
   if (classifyGenres(genres).droppedGenre) return classifyGenres(genres);
   if (album.fromSavedClipping) {
-    return { ...classifyGenres([album.genre]), deezerAlbumId: album.deezerAlbumId, cover: album.coverUrl, qobuzUrl };
+    return {
+      ...classifyGenres([album.genre]), genreAvailable: Boolean(album.genre),
+      deezerAlbumId: album.deezerAlbumId, cover: album.coverUrl, qobuzUrl,
+    };
+  }
+  let bandcampTags = [];
+  if (!genres.length && album.bandcampUrl) {
+    try {
+      const { doc } = await loadPage(album.bandcampUrl);
+      bandcampTags = doc.querySelectorAll("a.tag[href*='/discover/']").map((tag) => tag.text.trim()).filter(Boolean);
+      const classification = classifyGenres(bandcampTags);
+      if (classification.droppedGenre) return classification;
+    } catch { /* Deezer can still provide the genre. */ }
   }
 
   let deezerAlbumId = album.deezerAlbumId;
@@ -182,10 +198,12 @@ async function albumMetadata(album, loadPage) {
     console.warn(`Deezer metadata unavailable for ${album.artist} – ${album.title}: ${error.message}`);
   }
   if (!genres.length) genres = deezer?.genres?.data?.map((genre) => genre.name) || [];
+  if (!genres.length) genres = bandcampTags;
   const classified = classifyGenres(genres);
   return {
     ...classified,
     genre: classified.genre || album.genre || null,
+    genreAvailable: genres.length > 0,
     deezerAlbumId,
     cover: deezer?.cover_xl || deezer?.cover_big || qobuz?.cover || album.cover || null,
     qobuzUrl,
@@ -214,7 +232,7 @@ export async function planYearEnd(client, definitions = lists, loadPage = fetchP
   const report = [];
   for (const [index, definition] of definitions.entries()) {
     const result = fetched[index];
-    const row = { source: definition.source, list: definition.name, found: 0, excluded: 0, eligible: 0, newClippings: 0,
+    const row = { source: definition.source, list: definition.name, found: 0, excluded: 0, eligible: 0, genreUnverified: 0, newClippings: 0,
       existingClippings: 0, reusedClippings: 0, status: result.status };
     report.push(row);
     const seen = new Set();
@@ -226,11 +244,12 @@ export async function planYearEnd(client, definitions = lists, loadPage = fetchP
       if (!byAlbum.has(key)) byAlbum.set(key, { ...album, lists: [] });
       const item = byAlbum.get(key);
       if (!item.qobuzUrl && album.qobuzUrl) item.qobuzUrl = album.qobuzUrl;
+      if (!item.bandcampUrl && album.bandcampUrl) item.bandcampUrl = album.bandcampUrl;
       item.lists.push({ url: result.url, date: result.date, row });
     }
   }
 
-  const releases = await readRows(client, "releases", "id, artist, title, created_at, deezer_album_id, entries(id, status)");
+  const releases = await readRows(client, "releases", "id, artist, title, created_at, genre, deezer_album_id, entries(id, status)");
   const planned = [];
   const candidates = [...byAlbum.values()];
   for (let index = 0; index < candidates.length; index += 4) {
@@ -253,6 +272,7 @@ export async function planYearEnd(client, definitions = lists, loadPage = fetchP
       const clippings = [];
       for (const entry of item.lists) {
         entry.row.eligible++;
+        if (!metadata.genreAvailable && !existing?.genre) entry.row.genreUnverified++;
         const url = canonicalUrl(entry.url);
         if (annual.has(url) || plannedUrls.has(url)) {
           entry.row.existingClippings++;
@@ -320,7 +340,7 @@ export async function applyYearEnd(client, planned) {
 }
 
 function printReport({ report, planned }, apply) {
-  const fields = ["found", "excluded", "eligible", "newClippings", "existingClippings", "reusedClippings"];
+  const fields = ["found", "excluded", "eligible", "genreUnverified", "newClippings", "existingClippings", "reusedClippings"];
   const rollup = new Map();
   for (const row of report) {
     if (!rollup.has(row.source)) {

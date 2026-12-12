@@ -38,17 +38,19 @@ export async function readRows(client, table, columns, filter = (query) => query
   }
 }
 
-export async function findMatchingRelease(client, deezerAlbumId, artist, title) {
+export async function findMatchingRelease(client, deezerAlbumId, artist, title, knownReleases) {
   const columns = "id, artist, title, created_at, entries(id, status)";
   const key = releaseKey(artist, title);
   if (deezerAlbumId != null) {
-    const exact = await readRows(client, "releases", columns, (query) => query.eq("deezer_album_id", deezerAlbumId));
+    const exact = knownReleases
+      ? knownReleases.filter((release) => release.deezer_album_id === deezerAlbumId)
+      : await readRows(client, "releases", columns, (query) => query.eq("deezer_album_id", deezerAlbumId));
     const compatible = key
       ? exact.filter((release) => releaseKey(release.artist, release.title) === key)
       : exact;
     if (compatible.length) return preferredRelease(compatible);
   }
   if (!key) return null;
-  const releases = await readRows(client, "releases", columns);
+  const releases = knownReleases ?? await readRows(client, "releases", columns);
   return preferredRelease(releases.filter((release) => releaseKey(release.artist, release.title) === key));
 }

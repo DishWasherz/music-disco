@@ -9,7 +9,7 @@ import { saveDeezerTracklist } from "../src/deezer-track-storage.mjs";
 import { findDeezerAlbum, fetchDeezerTracklist } from "./deezer-tracklists.mjs";
 import { classifyGenres, qobuzGenres } from "./genres.mjs";
 import { publicationDate } from "./mention-dates.mjs";
-import { publicUrl, qobuzAlbumCards, qobuzAlbumPage } from "./source-parsers.mjs";
+import { bandcampAlbumLinks, publicUrl, qobuzAlbumCards, qobuzAlbumPage } from "./source-parsers.mjs";
 
 const QOBUZ_LIST = "https://www.qobuz.com/fr-fr/magazine/story/2026/12/10/les-meilleurs-albums-de-lannee-2026/";
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -19,10 +19,12 @@ const sourceId = "year_end_2026";
 
 const list = (source, name, urls, albums = articlePicks) => ({ source, name, urls, albums });
 const lists = [
-  list("Bandcamp", "Bandcamp Best of 2026", [
-    "https://daily.bandcamp.com/best-of-2026",
-    "https://daily.bandcamp.com/best-albums-of-2026",
-  ]),
+  list("Bandcamp", "Bandcamp Best Albums", [
+    "https://daily.bandcamp.com/best-of-2026/the-best-albums-of-2026",
+  ], bandcampAlbumLinks),
+  list("Bandcamp", "Bandcamp Other Notable Albums", [
+    "https://daily.bandcamp.com/best-of-2026/other-notable-albums-of-2026",
+  ], bandcampAlbumLinks),
   list("Rough Trade", "Rough Trade Albums of the Year", [
     "https://blog.roughtrade.com/albums-of-the-year-2026/",
     "https://www.roughtrade.com/gb/albums-of-the-year-2026",
@@ -208,36 +210,42 @@ export async function planYearEnd(client, definitions = lists, loadPage = fetchP
     }
   }
 
+  const releases = await readRows(client, "releases", "id, artist, title, created_at, deezer_album_id, entries(id, status)");
   const planned = [];
-  for (const item of byAlbum.values()) {
-    const metadata = await albumMetadata(item, load);
-    if (metadata.droppedGenre) {
-      item.lists.forEach((entry) => entry.row.excluded++);
-      continue;
-    }
-    const existing = await findMatchingRelease(client, metadata.deezerAlbumId, item.artist, item.title);
-    const mentions = existing ? await readRows(client, "mentions", "id, source, url",
-      (query) => query.eq("release_id", existing.id).in("source", ["year_end", "qobuz"])) : [];
-    const annual = new Map(mentions.filter((row) => row.source === "year_end" && row.url)
-      .map((row) => [canonicalUrl(row.url), row]));
-    const legacy = new Map(mentions.filter((row) => row.source === "qobuz" && row.url &&
-      canonicalUrl(row.url) === canonicalUrl(QOBUZ_LIST)).map((row) => [canonicalUrl(row.url), row]));
-    const plannedUrls = new Set();
-    const clippings = [];
-    for (const entry of item.lists) {
-      entry.row.eligible++;
-      const url = canonicalUrl(entry.url);
-      if (annual.has(url) || plannedUrls.has(url)) {
-        entry.row.existingClippings++;
+  const candidates = [...byAlbum.values()];
+  for (let index = 0; index < candidates.length; index += 4) {
+    const batch = await Promise.all(candidates.slice(index, index + 4).map(async (item) => ({
+      item, metadata: await albumMetadata(item, load),
+    })));
+    for (const { item, metadata } of batch) {
+      if (metadata.droppedGenre) {
+        item.lists.forEach((entry) => entry.row.excluded++);
         continue;
       }
-      plannedUrls.add(url);
-      const prior = legacy.get(url);
-      if (prior) entry.row.reusedClippings++;
-      else entry.row.newClippings++;
-      clippings.push({ url: entry.url, date: entry.date, name: entry.row.list, prior });
+      const existing = await findMatchingRelease(client, metadata.deezerAlbumId, item.artist, item.title, releases);
+      const mentions = existing ? await readRows(client, "mentions", "id, source, url",
+        (query) => query.eq("release_id", existing.id).in("source", ["year_end", "qobuz"])) : [];
+      const annual = new Map(mentions.filter((row) => row.source === "year_end" && row.url)
+        .map((row) => [canonicalUrl(row.url), row]));
+      const legacy = new Map(mentions.filter((row) => row.source === "qobuz" && row.url &&
+        canonicalUrl(row.url) === canonicalUrl(QOBUZ_LIST)).map((row) => [canonicalUrl(row.url), row]));
+      const plannedUrls = new Set();
+      const clippings = [];
+      for (const entry of item.lists) {
+        entry.row.eligible++;
+        const url = canonicalUrl(entry.url);
+        if (annual.has(url) || plannedUrls.has(url)) {
+          entry.row.existingClippings++;
+          continue;
+        }
+        plannedUrls.add(url);
+        const prior = legacy.get(url);
+        if (prior) entry.row.reusedClippings++;
+        else entry.row.newClippings++;
+        clippings.push({ url: entry.url, date: entry.date, name: entry.row.list, prior });
+      }
+      planned.push({ ...item, ...metadata, existing, clippings });
     }
-    planned.push({ ...item, ...metadata, existing, clippings });
   }
   return { report, planned };
 }

@@ -5,6 +5,10 @@ on:
     - cron: "40 7 * * 5" # Fridays 07:40 UTC = 08:40 Paris in winter
   workflow_dispatch:
     inputs:
+      verify_repeat:
+        description: Run the collector twice and verify the second pass adds no mentions and makes no OpenAI calls
+        type: boolean
+        default: false
       backfill_summaries:
         description: Fill missing press summaries for current Crate records
         type: boolean
@@ -35,12 +39,13 @@ jobs:
       - if: ${{ !inputs.backfill_tracklists }}
         run: npx playwright install chromium --with-deps
       - run: |
+          set -o pipefail
           selected=0
-          for mode in "$BACKFILL_SUMMARIES" "$BACKFILL_COVERS" "$BACKFILL_TRACKLISTS"; do
+          for mode in "$BACKFILL_SUMMARIES" "$BACKFILL_COVERS" "$BACKFILL_TRACKLISTS" "$VERIFY_REPEAT"; do
             if [ "$mode" = true ]; then selected=$((selected + 1)); fi
           done
           if [ "$selected" -gt 1 ]; then
-            echo "Select one backfill at a time."
+            echo "Select one collection mode at a time."
             exit 1
           elif [ "$BACKFILL_TRACKLISTS" = true ]; then
             node scripts/backfill-tracklists.mjs
@@ -48,10 +53,17 @@ jobs:
             node scripts/collect.mjs --backfill-summaries
           elif [ "$BACKFILL_COVERS" = true ]; then
             node scripts/collect.mjs --backfill-covers
+          elif [ "$VERIFY_REPEAT" = true ]; then
+            echo "Collector pass 1"
+            node scripts/collect.mjs
+            echo "Collector pass 2"
+            node scripts/collect.mjs | tee "$RUNNER_TEMP/collector-pass-2.log"
+            rg -Fx '{"collectorResult":true,"mentionsAdded":0,"openAICalls":0}' "$RUNNER_TEMP/collector-pass-2.log"
           else
             node scripts/collect.mjs
           fi
         env:
+          VERIFY_REPEAT: ${{ inputs.verify_repeat }}
           BACKFILL_TRACKLISTS: ${{ inputs.backfill_tracklists }}
           BACKFILL_SUMMARIES: ${{ inputs.backfill_summaries }}
           BACKFILL_COVERS: ${{ inputs.backfill_covers }}

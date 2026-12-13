@@ -174,8 +174,12 @@ body {
 /* ---- crate grid ---- */
 .crate-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
+}
+.crate-grid > .crate-card {
+  align-self: start;
+  overflow-wrap: anywhere;
 }
 .crate-card {
   background: none;

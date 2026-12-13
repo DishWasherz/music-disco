@@ -2,8 +2,10 @@ const ENTRY_PRIORITY = ["new", "later", "not_for_me", "let_go", "on_deck", "kept
 const EDITION = /\b(?:deluxe|expanded|remaster(?:ed)?|anniversary|special edition|bonus track)\b/i;
 
 function normalize(value) {
-  return value.normalize("NFD").replace(/\p{M}/gu, "")
-    .toLowerCase().replace(/&/g, " and ").replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim();
+  const folded = value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const normalized = folded.replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim();
+  if (!normalized && folded.trim()) return folded.replace(/\s+/g, " ").trim();
+  return folded.replace(/&/g, " and ").replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim();
 }
 
 export function releaseKey(artist, title) {

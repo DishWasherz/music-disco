@@ -1,3 +1,4 @@
+import { escapeMarkup } from "../escape-markup";
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import { appendReviewClippings } from "../review-clippings";
@@ -194,7 +195,7 @@ function renderEntries(
         <p class="je-track">${item.track ? item.track.title : item.release.title}</p>
         <p class="je-artist">${item.release.artist}</p>
         ${item.badge.label ? `<span class="badge ${item.badge.css}">${item.badge.label}</span>` : ""}
-        ${notes.length ? `<p class="je-note handwritten">${notes[0].body}</p>` : ""}
+        ${notes.length ? `<p class="je-note note-body">${escapeMarkup(notes[0].body)}</p>` : ""}
       </div>
     `;
 

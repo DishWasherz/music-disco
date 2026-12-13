@@ -1,3 +1,4 @@
+import { renderGenreTag } from "../genre-tag";
 import { deckListTrack, catalogSearchUrl } from "../deck-list-import";
 import { escapeMarkup } from "../escape-markup";
 import { renderFullTracklist } from "../full-tracklist";
@@ -145,6 +146,7 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
       <div class="da-drag-handle" aria-label="Drag to reorder">⠿</div>
       <div class="da-header" role="button" data-nav-release="${r.id}">
         <div class="da-cover">
+          ${renderGenreTag(r.genre, true)}
           ${r.cover_url ? `<img src="${r.cover_url}" alt="" loading="lazy" />` : '<div class="no-cover small"></div>'}
         </div>
         <div class="da-info">
@@ -154,7 +156,7 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
           ${tags ? `<div class="da-tags">${tags}</div>` : ""}
         </div>
       </div>
-      ${note ? `<p class="da-note handwritten">${note}</p>` : ""}
+      ${note ? `<p class="da-note note-body">${escapeMarkup(note)}</p>` : ""}
       ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="da-open-link">Open album in Qobuz</a>` : ""}
       ${album.listedTrack?.notFound && !r.deezer_album_id ? `<p class="deck-catalog-status">Album not found · <a href="${catalogSearchUrl(r)}" target="_blank" rel="noopener">Search Qobuz</a></p>` : ""}
       <button class="da-view-link" data-view-release="${r.id}">View album details</button>

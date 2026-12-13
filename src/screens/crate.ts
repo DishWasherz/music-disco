@@ -1,3 +1,4 @@
+import { renderGenreTag } from "../genre-tag";
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import { crateBucket } from "../crate-rules.mjs";
@@ -17,19 +18,6 @@ interface Filters {
 
 const STORAGE_KEY = "disco-crate-filters";
 const FOUR_WEEKS_MS = 28 * 24 * 60 * 60 * 1000;
-
-const GENRE_COLORS: Record<string, string> = {
-  "Jazz": "#1D3557",
-  "Soul & R&B": "#E63946",
-  "Hip-hop": "#6A0572",
-  "Electronic": "#00B4D8",
-  "Folk": "#606C38",
-  "Rock & Indie": "#E76F51",
-  "World": "#D4A373",
-  "Pop": "#FF8FB1",
-  "Blues": "#264653",
-  "Country": "#BC6C25",
-};
 
 function loadFilters(): Filters {
   const defaults: Filters = { when: "recent", genre: null, source: null, kind: "all", sort: "newest", search: "" };
@@ -336,16 +324,12 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
       })
       .join("");
 
-    const genreTag = r.genre && GENRE_COLORS[r.genre]
-      ? `<span class="genre-tag" style="background:${GENRE_COLORS[r.genre]}">${r.genre}</span>`
-      : "";
-
     card.innerHTML = `
       <div class="card-cover">
         ${r.cover_url ? `<img src="${r.cover_url}" alt="" loading="lazy" />` : '<div class="no-cover"></div>'}
+        ${renderGenreTag(r.genre, true)}
         <div class="stickers">${stickers}</div>
       </div>
-      ${genreTag}
       <p class="card-artist">${r.artist}</p>
       <p class="card-title">${r.title}</p>
     `;

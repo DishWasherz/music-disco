@@ -228,6 +228,16 @@ body {
   letter-spacing: 0.3px;
   margin-bottom: 2px;
 }
+.cover-genre-tag {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  max-width: calc(100% - 8px);
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+.da-cover .cover-genre-tag { font-size: 0.53rem; padding: 2px 3px; }
+
 .card-artist { font-size: 0.75rem; font-weight: 600; line-height: 1.3; }
 .card-title { font-size: 0.7rem; color: rgba(20,17,15,0.6); line-height: 1.3; }
 
@@ -641,7 +651,7 @@ body {
   margin-bottom: 1rem;
 }
 .da-header { display: flex; gap: 0.75rem; margin-bottom: 0.5rem; cursor: pointer; }
-.da-cover { width: 72px; height: 72px; border-radius: 6px; overflow: hidden; flex-shrink: 0; background: rgba(20,17,15,0.05); }
+.da-cover { position: relative; width: 72px; height: 72px; border-radius: 6px; overflow: hidden; flex-shrink: 0; background: rgba(20,17,15,0.05); }
 .da-cover img { width: 100%; height: 100%; object-fit: cover; }
 .da-info { flex: 1; min-width: 0; }
 .da-artist { font-size: 0.8rem; font-weight: 600; }
@@ -895,7 +905,7 @@ body {
 }
 .stuck-month-cover { width: 32px; height: 32px; border-radius: 4px; object-fit: cover; }
 .je-note { font-size: 0.85rem; margin-top: 0.25rem; }
-.handwritten { font-family: Caveat, cursive; color: var(--cobalt); font-size: 1rem; }
+.note-body { font-family: inherit; color: var(--cobalt); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .wall-grid {
   display: grid;

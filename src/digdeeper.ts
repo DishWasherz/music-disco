@@ -1,3 +1,4 @@
+import { escapeMarkup } from "./escape-markup";
 import { supabase } from "./supabase";
 
 function buildPrompt(track: string, artist: string, album: string | null): string {
@@ -55,7 +56,7 @@ export function renderDigDeeper(
     const date = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" });
     const noteEl = document.createElement("div");
     noteEl.className = "saved-note";
-    noteEl.innerHTML = `<p class="saved-note-body handwritten">${text}</p><span class="saved-note-date">${date}</span>`;
+    noteEl.innerHTML = `<p class="saved-note-body note-body">${escapeMarkup(text)}</p><span class="saved-note-date">${date}</span>`;
     if (notesList) {
       notesList.prepend(noteEl);
     }

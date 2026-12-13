@@ -1,3 +1,4 @@
+import { renderGenreTag } from "../genre-tag";
 import { deckListTrack, catalogSearchUrl } from "../deck-list-import";
 import { escapeMarkup } from "../escape-markup";
 import { renderFullTracklist } from "../full-tracklist";
@@ -12,12 +13,6 @@ import { SOURCES_BY_ID } from "../sources";
 import type { Release, Track, Mention, Entry, Note } from "../types";
 
 const DEFAULT_TAGS = ["Intrigued", "Love at first listen", "For the evening", "Not now"];
-
-const GENRE_COLORS: Record<string, string> = {
-  "Jazz": "#1D3557", "Soul & R&B": "#E63946", "Hip-hop": "#6A0572",
-  "Electronic": "#00B4D8", "Folk": "#606C38", "Rock & Indie": "#E76F51",
-  "World": "#D4A373", "Pop": "#FF8FB1", "Blues": "#264653", "Country": "#BC6C25",
-};
 
 function safeHttpUrl(value: string | null) {
   try {
@@ -75,7 +70,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
 
   const savedNotesHTML = noteList.map((n) => {
     const date = new Date(n.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-    return `<div class="saved-note"><p class="saved-note-body handwritten">${n.body}</p><span class="saved-note-date">${date}</span></div>`;
+    return `<div class="saved-note"><p class="saved-note-body note-body">${escapeMarkup(n.body)}</p><span class="saved-note-date">${date}</span></div>`;
   }).join("");
 
   const mentionsHTML = mentionList.length
@@ -125,7 +120,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     </div>
     <h2 class="record-artist">${escapeMarkup(r.artist)}</h2>
     <h1 class="record-title">${escapeMarkup(r.title)}</h1>
-    ${r.genre && GENRE_COLORS[r.genre] ? `<span class="genre-tag" style="background:${GENRE_COLORS[r.genre]}">${r.genre}</span>` : ""}
+    ${renderGenreTag(r.genre)}
     ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="open-link">Open in Qobuz</a>` : ""}
     ${listedTrack?.notFound && !r.deezer_album_id ? `<p class="deck-catalog-status">Album not found · <a href="${catalogSearchUrl(r)}" target="_blank" rel="noopener">Search Qobuz</a></p>` : ""}
     ${mentionsHTML}

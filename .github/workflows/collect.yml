@@ -58,7 +58,7 @@ jobs:
             node scripts/collect.mjs
             echo "Collector pass 2"
             node scripts/collect.mjs | tee "$RUNNER_TEMP/collector-pass-2.log"
-            rg -Fx '{"collectorResult":true,"mentionsAdded":0,"openAICalls":0}' "$RUNNER_TEMP/collector-pass-2.log"
+            grep -Fx '{"collectorResult":true,"mentionsAdded":0,"openAICalls":0}' "$RUNNER_TEMP/collector-pass-2.log"
           else
             node scripts/collect.mjs
           fi

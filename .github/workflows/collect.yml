@@ -17,6 +17,10 @@ on:
         description: Backfill full Deezer tracklists for existing albums
         type: boolean
         default: false
+      audit_covers:
+        description: Inspect Deezer results for 10 Télérama albums missing covers without writing anything
+        type: boolean
+        default: false
       backfill_covers:
         description: Repair missing album covers using verified matches
         type: boolean
@@ -36,12 +40,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - if: ${{ !inputs.backfill_tracklists }}
+      - if: ${{ !inputs.backfill_tracklists && !inputs.audit_covers }}
         run: npx playwright install chromium --with-deps
       - run: |
           set -o pipefail
           selected=0
-          for mode in "$BACKFILL_SUMMARIES" "$BACKFILL_COVERS" "$BACKFILL_TRACKLISTS" "$VERIFY_REPEAT"; do
+          for mode in "$BACKFILL_SUMMARIES" "$BACKFILL_COVERS" "$BACKFILL_TRACKLISTS" "$VERIFY_REPEAT" "$AUDIT_COVERS"; do
             if [ "$mode" = true ]; then selected=$((selected + 1)); fi
           done
           if [ "$selected" -gt 1 ]; then
@@ -51,6 +55,8 @@ jobs:
             node scripts/backfill-tracklists.mjs
           elif [ "$BACKFILL_SUMMARIES" = true ]; then
             node scripts/collect.mjs --backfill-summaries
+          elif [ "$AUDIT_COVERS" = true ]; then
+            node scripts/audit-cover-matches.mjs
           elif [ "$BACKFILL_COVERS" = true ]; then
             node scripts/collect.mjs --backfill-covers
           elif [ "$VERIFY_REPEAT" = true ]; then
@@ -66,6 +72,7 @@ jobs:
           VERIFY_REPEAT: ${{ inputs.verify_repeat }}
           BACKFILL_TRACKLISTS: ${{ inputs.backfill_tracklists }}
           BACKFILL_SUMMARIES: ${{ inputs.backfill_summaries }}
+          AUDIT_COVERS: ${{ inputs.audit_covers }}
           BACKFILL_COVERS: ${{ inputs.backfill_covers }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SECRET_KEY || secrets.SUPABASE_SERVICE_KEY }}

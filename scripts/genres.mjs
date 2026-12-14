@@ -41,7 +41,7 @@ const GENRE_MAP = {
 };
 
 const DROP = /(?:^|[^a-z])(?:classical|classique|chanson|reggae|métal|metal)(?:$|[^a-z])/i;
-const EXEMPT = new Set(["tiny_desk", "gilles_peterson", "tsfjazz", "nova", "manual"]);
+const EXEMPT = new Set(["tiny_desk", "tsfjazz", "nova", "manual"]);
 
 export function classifyGenres(values) {
   const names = values.filter(Boolean).map((value) => value.trim());

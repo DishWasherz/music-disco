@@ -67,8 +67,6 @@ export async function renderSources(container: HTMLElement) {
 
     nova: ["nova"],
     tiny_desk: ["tiny_desk"],
-    gilles_peterson: ["gilles_peterson"],
-    pam: ["pam"],
     tsfjazz: ["tsfjazz"],
     year_end: ["year_end_2026"],
   };
@@ -206,7 +204,7 @@ export async function renderSources(container: HTMLElement) {
           qobuz_semaine: "qobuz", qobuz_qobuzissime: "qobuz", qobuz_chronique: "qobuz",
           qobuz_roundup: "qobuz", qobuz_grands_angles: "qobuz", qobuz_interview: "qobuz_interview",
           telerama: "telerama", tiny_desk: "tiny_desk", tsfjazz: "tsfjazz",
-          year_end_2026: "year_end", gilles_peterson: "gilles_peterson", pam: "pam",
+          year_end_2026: "year_end",
           nova: "nova", rough_trade: "rough_trade", aquarium_drunkard: "aquarium_drunkard",
 
           bandcamp_jazz: "bandcamp", bandcamp_soul: "bandcamp", bandcamp_folk: "bandcamp",

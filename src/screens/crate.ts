@@ -149,7 +149,7 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
     qobuz_semaine: "qobuz", qobuz_qobuzissime: "qobuz", qobuz_chronique: "qobuz",
     qobuz_roundup: "qobuz", qobuz_grands_angles: "qobuz", qobuz_interview: "qobuz_interview",
     telerama: "telerama", tiny_desk: "tiny_desk", tsfjazz: "tsfjazz",
-    year_end_2026: "year_end", gilles_peterson: "gilles_peterson", pam: "pam",
+    year_end_2026: "year_end",
     nova: "nova", rough_trade: "rough_trade", aquarium_drunkard: "aquarium_drunkard",
 
     bandcamp_jazz: "bandcamp", bandcamp_soul: "bandcamp", bandcamp_folk: "bandcamp",
@@ -401,8 +401,7 @@ function renderFilterOptions(
       qobuz: "Qobuz", telerama: "Telerama", manual: "Friends",
       bandcamp: "Bandcamp", rough_trade: "Rough Trade",
       aquarium_drunkard: "Aquarium Drunkard",
-      tiny_desk: "Tiny Desk", gilles_peterson: "Gilles Peterson",
-      pam: "PAM", tsfjazz: "TSFJazz", nova: "Nova Tunes",
+      tiny_desk: "Tiny Desk", tsfjazz: "TSFJazz", nova: "Nova Tunes",
       year_end: "Year-end 2026",
     };
     const sortedSources = [...sources]

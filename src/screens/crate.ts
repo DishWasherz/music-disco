@@ -1,4 +1,6 @@
 import { renderGenreTag } from "../genre-tag";
+import { escapeMarkup } from "../escape-markup";
+import { qobuzStickerLabel } from "../sources";
 import { supabase } from "../supabase";
 import { navigate } from "../router";
 import { crateBucket } from "../crate-rules.mjs";
@@ -312,7 +314,7 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
           return `<span class="sticker telerama">${m.grade || "T"}</span>`;
         }
         if (m.source === "qobuz") {
-          return `<span class="sticker qobuz">${m.kind?.split(" ")[0] || "Q"}</span>`;
+          return `<span class="sticker qobuz">${escapeMarkup(qobuzStickerLabel(m.kind))}</span>`;
         }
         if (m.source === "year_end") {
           return '<span class="sticker year_end">Year-end</span>';

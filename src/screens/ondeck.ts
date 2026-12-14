@@ -1,6 +1,7 @@
 import { renderGenreTag } from "../genre-tag";
 import { deckListTrack, catalogSearchUrl, qobuzAlbumOpenUrl } from "../deck-list-import";
 import { escapeMarkup } from "../escape-markup";
+import { qobuzStickerLabel } from "../sources";
 import { renderFullTracklist } from "../full-tracklist";
 import { previewQueue, tracksToTry, uniqueAlbumTracks } from "../album-tracks";
 import { supabase } from "../supabase";
@@ -122,7 +123,7 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
       })
       .map((m) => {
         if (m.source === "telerama") return `<span class="sticker telerama">${m.grade || "T"}</span>`;
-        if (m.source === "qobuz") return `<span class="sticker qobuz">${m.kind?.split(" ")[0] || "Q"}</span>`;
+        if (m.source === "qobuz") return `<span class="sticker qobuz">${escapeMarkup(qobuzStickerLabel(m.kind))}</span>`;
         if (m.source === "manual") return `<span class="sticker manual">${escapeMarkup(m.recommended_by || "Reco")}</span>`;
         return "";
       })

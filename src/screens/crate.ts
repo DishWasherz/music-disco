@@ -1,10 +1,11 @@
 import { renderGenreTag } from "../genre-tag";
 import { escapeMarkup } from "../escape-markup";
-import { qobuzStickerLabel } from "../sources";
+import { outletForMention, qobuzStickerLabel } from "../sources";
 import { supabase } from "../supabase";
 import { getCurrentPath, navigate } from "../router";
 import { saveAlbumDecision, showDecisionUndo } from "../album-decisions";
 import { crateBucket } from "../crate-rules.mjs";
+import { readRows } from "../release-matching.mjs";
 import { isYearEndListMention } from "../year-end-card.mjs";
 import { isYearEndRoundup, renderRoundupCard, roundupAlbums, type Roundup } from "./roundup";
 import { getCratePosition, openCrateRecord, type CratePosition } from "../crate-navigation";
@@ -37,7 +38,17 @@ function saveFilters(f: Filters) {
 
 let filters = loadFilters();
 filters.search = "";
+if (filters.source) filters.source = outletForMention(filters.source);
 let albumLoadId = 0;
+let albumLoadController: AbortController | undefined;
+
+type CrateEntry = Entry & { release: (Release & { mentions: Mention[] }) | null };
+
+export function openCrateForSource(source: string) {
+  filters = { ...filters, source, genre: null, kind: "all", search: "" };
+  saveFilters(filters);
+  navigate("/crate");
+}
 
 export async function renderCrate(container: HTMLElement) {
   const position = getCratePosition();
@@ -136,16 +147,22 @@ export async function renderCrate(container: HTMLElement) {
 
 async function loadAlbums(container: HTMLElement, position?: CratePosition) {
   const loadId = ++albumLoadId;
+  albumLoadController?.abort();
+  const { signal } = albumLoadController = new AbortController();
   const grid = container.querySelector<HTMLDivElement>("#crate-grid")!;
   grid.innerHTML = '<p class="loading">Loading...</p>';
 
   // Fetch enabled sources
-  const { data: sourceRows } = await supabase
+  const { data: sourceRows, error: sourcesError } = await supabase
     .from("sources")
-    .select("id, enabled");
-  const enabledSourceIds = new Set(
-    (sourceRows || []).filter((s: any) => s.enabled).map((s: any) => s.id)
-  );
+    .select("id, enabled")
+    .abortSignal(signal);
+  if (loadId !== albumLoadId || !grid.isConnected) return;
+  if (sourcesError) {
+    grid.innerHTML = '<p class="error">Couldn’t load the Crate. Try again.</p>';
+    return;
+  }
+  const enabledSourceIds = new Set((sourceRows || []).filter((source) => source.enabled).map((source) => source.id));
 
   // Map source table IDs to mentions.source values
   const sourceIdToMentionSource: Record<string, string> = {
@@ -166,37 +183,21 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
   }
 
   const statuses = filters.kind === "new" ? ["new"] : ["new", "later"];
-  let query = supabase
-    .from("entries")
-    .select("*, release:releases(*, mentions(*))")
-    .in("status", statuses);
-
-  if (filters.search) {
-    query = query.or(
-      `artist.ilike.%${filters.search}%,title.ilike.%${filters.search}%`,
-      { referencedTable: "releases" }
-    );
-  }
-
-  const [entryRows, roundupRows] = await Promise.all([
-    query.order("decided_at", { ascending: false }).limit(1000),
+  const [entryRows, roundupRows] = await Promise.allSettled([
+    readRows<CrateEntry>(supabase, "entries", "*, release:releases(*, mentions(*))",
+      (query) => query.in("status", statuses).abortSignal(signal)),
     enabledSourceIds.has("qobuz_roundup") || enabledSourceIds.has("year_end_2026")
-      ? supabase.from("dossiers")
-        .select("id, title, url, published_on, mentions(context, summary, source, kind, url, release:releases(id, artist, title, cover_url, genre, created_at))")
-        .eq("type", "roundup").in("mentions.source", ["qobuz", "year_end"])
-        .order("published_on", { ascending: filters.sort === "oldest", nullsFirst: false })
-        .overrideTypes<Roundup[], { merge: false }>()
-      : { data: [], error: null },
+      ? readRows<Roundup>(supabase, "dossiers",
+        "id, title, url, published_on, mentions(context, summary, source, kind, url, release:releases(id, artist, title, cover_url, genre, created_at))",
+        (query) => query.eq("type", "roundup").in("mentions.source", ["qobuz", "year_end"]).abortSignal(signal))
+      : Promise.resolve([]),
   ]);
-  const entries = entryRows.data ?? [];
-  const { error } = entryRows;
-
   if (loadId !== albumLoadId || !grid.isConnected) return;
-
-  if (error) {
-    grid.innerHTML = `<p class="error">${error.message}</p>`;
+  if (entryRows.status === "rejected" || roundupRows.status === "rejected") {
+    grid.innerHTML = '<p class="error">Couldn’t load the Crate. Try again.</p>';
     return;
   }
+  const entries = entryRows.value;
 
   const mentionsByRelease = new Map<string, Mention[]>(
     entries.map((entry) => [entry.release_id, entry.release?.mentions || []]),
@@ -206,11 +207,9 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
   const cutoff = new Date(now.getTime() - FOUR_WEEKS_MS).toISOString().slice(0, 10);
   const today = now.toISOString().slice(0, 10);
 
-  let filtered = entries as Array<Entry & { release: Release }>;
-
-  filtered = filtered.filter((entry) =>
+  let filtered = entries.filter((entry) =>
     crateBucket(mentionsByRelease.get(entry.release_id) || [], cutoff, today) === filters.when);
-  const availableRoundups = (roundupRows.data || []).filter((roundup) =>
+  const availableRoundups = roundupRows.value.filter((roundup) =>
     enabledSourceIds.has(isYearEndRoundup(roundup) ? "year_end_2026" : "qobuz_roundup") && roundupAlbums(roundup).length,
   );
   const roundups = availableRoundups.filter((roundup) => {
@@ -225,6 +224,12 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
     const search = filters.search.toLowerCase();
     return !search || roundup.title.toLowerCase().includes(search) || albums.some(({ release }) =>
       release.artist.toLowerCase().includes(search) || release.title.toLowerCase().includes(search));
+  });
+  roundups.sort((a, b) => {
+    if (!a.published_on || !b.published_on) return Number(!a.published_on) - Number(!b.published_on);
+    return filters.sort === "oldest"
+      ? a.published_on.localeCompare(b.published_on)
+      : b.published_on.localeCompare(a.published_on);
   });
 
   // Kind filter
@@ -244,7 +249,7 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
   if (filters.source) {
     filtered = filtered.filter((e) => {
       const ms = mentionsByRelease.get(e.release_id) || [];
-      return ms.some((m) => m.source === filters.source);
+      return ms.some((m) => outletForMention(m.source) === filters.source);
     });
   }
 
@@ -272,7 +277,7 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
       : aDate.localeCompare(bDate);
   });
 
-  renderFilterOptions(container, entries as Array<Entry & { release: Release }>, mentionsByRelease, enabledMentionSources, availableRoundups);
+  renderFilterOptions(container, entries, mentionsByRelease, enabledMentionSources, availableRoundups);
   renderActiveFilters(container);
 
   if (!filtered.length && !roundups.length) {
@@ -395,7 +400,7 @@ function restoreCratePosition(grid: HTMLElement, position: CratePosition) {
 
 function renderFilterOptions(
   container: HTMLElement,
-  entries: Array<Entry & { release: Release }>,
+  entries: CrateEntry[],
   mentionsByRelease: Map<string, Mention[]>,
   enabledMentionSources: Set<string>,
   roundups: Roundup[],
@@ -412,7 +417,9 @@ function renderFilterOptions(
   for (const e of entries) {
     if (e.release?.genre) genres.add(e.release.genre);
     const ms = mentionsByRelease.get(e.release_id) || [];
-    for (const m of ms) sources.add(m.source);
+    for (const m of ms) {
+      if (enabledMentionSources.has(m.source)) sources.add(outletForMention(m.source));
+    }
   }
 
   const genreDiv = container.querySelector<HTMLDivElement>("#genre-filters")!;
@@ -449,9 +456,7 @@ function renderFilterOptions(
       tiny_desk: "Tiny Desk", tsfjazz: "TSFJazz", nova: "Nova Tunes",
       year_end: "Year-end 2026",
     };
-    const sortedSources = [...sources]
-      .filter((s) => !enabledMentionSources || enabledMentionSources.has(s))
-      .sort();
+    const sortedSources = [...sources].sort();
     sourceDiv.innerHTML = `
       <h4>Source</h4>
       <div class="filter-chips">

@@ -18,6 +18,9 @@ export function preferredRelease<T extends {
   entries?: { status: string }[];
 }>(releases: T[]): T | null;
 
+type SelectQuery = ReturnType<ReturnType<SupabaseClient["from"]>["select"]>;
+
 export function readRows<T>(
   client: SupabaseClient, table: string, columns: string,
+  filter?: (query: SelectQuery) => SelectQuery,
 ): Promise<T[]>;

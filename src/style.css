@@ -1190,15 +1190,10 @@ button.sc-count { cursor: pointer; color: var(--cobalt); font-weight: 600; }
   font-weight: 600;
   margin-top: 0.4rem;
 }
-.sources-manual { margin-top: 1.5rem; }
-.sources-manual h3 {
-  font-size: 0.8rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  color: rgba(20,17,15,0.4);
-  margin-bottom: 0.5rem;
-}
+.source-outlet, .sources-manual { margin-bottom: 1.25rem; }
+.source-outlet-heading { padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; }
+.source-outlet-heading h2 { font-size: 1rem; }
+.source-outlet-heading .sc-counts { border-top: 0; padding-top: 0; margin-top: 0.25rem; }
 
 .roundup-card {
   display: flex;

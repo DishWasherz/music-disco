@@ -184,6 +184,10 @@ export const SOURCES: SourceDef[] = [
 
 export const SOURCES_BY_ID = new Map(SOURCES.map((s) => [s.id, s]));
 
+export function outletForMention(source: string) {
+  return source === "qobuz_interview" ? "qobuz" : source;
+}
+
 export function qobuzStickerLabel(kind: string | null) {
   const label = kind?.trim();
   return label === "Grands Angles" ? label : label?.split(" ")[0] || "Q";

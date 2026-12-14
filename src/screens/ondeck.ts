@@ -5,10 +5,12 @@ import { qobuzStickerLabel } from "../sources";
 import { renderFullTracklist } from "../full-tracklist";
 import { previewQueue, tracksToTry, uniqueAlbumTracks } from "../album-tracks";
 import { supabase } from "../supabase";
-import { navigate } from "../router";
+import { getCurrentPath, navigate } from "../router";
 import * as player from "../player";
 import { bindPreviewButton, updatePreviewButtons } from "../preview-controls";
 import { appendReviewClippings } from "../review-clippings";
+import { saveAlbumDecision, showDecisionUndo, type DecisionReceipt } from "../album-decisions";
+import { renderJournal } from "./journal";
 import type { Pick, Track, Release, Entry, Note, Mention } from "../types";
 
 interface DeckAlbum {
@@ -93,7 +95,7 @@ export async function renderOnDeck(container: HTMLElement) {
   };
   player.onChange(updatePlayback);
   updatePlayback();
-  await renderRevisits(container);
+  await renderRevisits(container, albums.map(({ release }) => release.id));
   updatePlayback();
 }
 
@@ -168,6 +170,7 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
       ${trackButtons ? `<h3 class="deck-tracks-heading">Tracks to try</h3>
         <div class="da-tracks">${trackButtons}</div>
         ${renderFullTracklist(album.tracks)}` : ""}
+      <p class="da-decision-error error" role="status" hidden></p>
       <div class="da-actions">
         <button class="action-btn not-for-me da-let-go" data-entry-id="${album.entry.id}" data-release-id="${r.id}">Let go</button>
         <button class="action-btn on-deck da-keep" data-entry-id="${album.entry.id}" data-release-id="${r.id}">Keep it</button>
@@ -190,24 +193,47 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
       bindPreviewButton(button, title, true);
     });
 
-    const removeAlbum = () => {
-      albums.splice(albums.indexOf(album), 1);
-      player.stop();
-      li.remove();
-      updateDeckQueue(albums);
+    const removeAlbum = (receipt: DecisionReceipt, message: string) => {
+      if (li.isConnected) {
+        albums.splice(albums.indexOf(album), 1);
+        player.stop();
+        li.remove();
+        updateDeckQueue(albums);
+        if (!albums.length) {
+          list.innerHTML = '<li class="empty">No albums on deck. Browse the crate to add some.</li>';
+          container.querySelector<HTMLButtonElement>("#play-all")!.hidden = true;
+        }
+      }
+      showDecisionUndo(message, receipt, async () => {
+        if (getCurrentPath() === "/journal") {
+          await renderJournal(container);
+          return;
+        }
+        if (getCurrentPath() !== "/on-deck") return;
+        await renderOnDeck(container);
+        container.querySelector(`.deck-album[data-entry-id="${album.entry.id}"]`)
+          ?.scrollIntoView({ block: "nearest" });
+      });
     };
 
-    li.querySelector<HTMLButtonElement>(".da-let-go")!.addEventListener("click", async () => {
-      const { error } = await supabase.from("entries").update({
-        status: "let_go",
-        decided_at: new Date().toISOString(),
-      }).eq("id", album.entry.id);
-      if (!error) removeAlbum();
+    const letGo = li.querySelector<HTMLButtonElement>(".da-let-go")!;
+    const keep = li.querySelector<HTMLButtonElement>(".da-keep")!;
+    const decisionError = li.querySelector<HTMLElement>(".da-decision-error")!;
+    letGo.addEventListener("click", async () => {
+      letGo.disabled = keep.disabled = true;
+      decisionError.hidden = true;
+      try {
+        const receipt = await saveAlbumDecision(r.id, album.entry.id, "let_go");
+        removeAlbum(receipt, "Let go");
+      } catch {
+        decisionError.textContent = "Couldn’t save your decision. Try again.";
+        decisionError.hidden = false;
+        letGo.disabled = keep.disabled = false;
+      }
     });
 
-    // Keep it — open track picker
-    li.querySelector<HTMLButtonElement>(".da-keep")!.addEventListener("click", () => {
-      showTrackPicker(container, album, removeAlbum);
+    keep.addEventListener("click", () => {
+      showTrackPicker(container, album, (receipt) => removeAlbum(receipt, "Kept"));
     });
 
     list.appendChild(li);
@@ -316,7 +342,7 @@ function setupDragReorder(list: Element, albums: DeckAlbum[], errorMessage: HTML
   });
 }
 
-function showTrackPicker(container: HTMLElement, album: DeckAlbum, onKept: () => void) {
+function showTrackPicker(container: HTMLElement, album: DeckAlbum, onKept: (receipt: DecisionReceipt) => void) {
   const picker = container.querySelector<HTMLDivElement>("#track-picker")!;
   picker.hidden = false;
 
@@ -378,32 +404,14 @@ function showTrackPicker(container: HTMLElement, album: DeckAlbum, onKept: () =>
     confirm.disabled = cancel.disabled = true;
     pickerError.hidden = true;
     try {
-      const now = new Date().toISOString();
-      for (const trackId of trackIds) {
-        const { data: existing, error: readError } = await supabase.from("picks")
-          .select("id").eq("track_id", trackId).limit(1).maybeSingle();
-        if (readError) throw readError;
-        if (existing) continue;
-
-        const { error } = await supabase.from("picks").insert({
-          track_id: trackId,
-          status: "kept",
-          kept_at: now,
-          revisit_step: 0,
-          favorite: album.listedTrack?.id === trackId && album.listedTrack.favorite,
-          next_revisit_at: new Date(Date.now() + REVISIT_DAYS[0] * 86_400_000).toISOString(),
-        });
-        if (error) throw error;
-      }
-      const { error } = await supabase.from("entries").update({
-        status: "kept",
-        decided_at: now,
-      }).eq("id", album.entry.id);
-      if (error) throw error;
+      const favoriteTrack = album.listedTrack?.favorite ? album.listedTrack.id : null;
+      const receipt = await saveAlbumDecision(
+        album.release.id, album.entry.id, "kept", null, trackIds, favoriteTrack,
+      );
 
       picker.hidden = true;
       picker.innerHTML = "";
-      onKept();
+      onKept(receipt);
     } catch {
       pickerError.textContent = "Couldn’t save all selected tracks. Try again.";
       pickerError.hidden = false;
@@ -412,7 +420,7 @@ function showTrackPicker(container: HTMLElement, album: DeckAlbum, onKept: () =>
   });
 }
 
-async function renderRevisits(container: HTMLElement) {
+async function renderRevisits(container: HTMLElement, onDeckIds: string[]) {
   const revisitsDiv = container.querySelector("#revisits")!;
 
   const now = new Date();
@@ -450,14 +458,15 @@ async function renderRevisits(container: HTMLElement) {
     }
   }
 
-  const { data: revisitPicks } = await supabase
+  let revisitQuery = supabase
     .from("picks")
-    .select("*, track:tracks(*, release:releases(*))")
+    .select("*, track:tracks!inner(*, release:releases(*))")
     .eq("status", "kept")
     .eq("retired", false)
     .not("next_revisit_at", "is", null)
-    .lte("next_revisit_at", nowIso)
-    .limit(MAX_REVISITS_PER_DAY);
+    .lte("next_revisit_at", nowIso);
+  if (onDeckIds.length) revisitQuery = revisitQuery.not("track.release_id", "in", `(${onDeckIds.join(",")})`);
+  const { data: revisitPicks } = await revisitQuery.limit(MAX_REVISITS_PER_DAY);
 
   const revisits: RevisitItem[] = (revisitPicks || [])
     .filter((p: any) => p.track?.release)

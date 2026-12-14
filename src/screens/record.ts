@@ -4,8 +4,11 @@ import { escapeMarkup } from "../escape-markup";
 import { renderFullTracklist } from "../full-tracklist";
 import { previewQueue, tracksToTry, uniqueAlbumTracks } from "../album-tracks";
 import { supabase } from "../supabase";
-import { getActiveTab, navigate } from "../router";
+import { getActiveTab, getCurrentPath, navigate } from "../router";
 import { returnToCrate } from "../crate-navigation";
+import { saveAlbumDecision, showDecisionUndo } from "../album-decisions";
+import { renderCrate } from "./crate";
+import { renderOnDeck } from "./ondeck";
 import * as player from "../player";
 import { bindPreviewButton, updatePreviewButtons } from "../preview-controls";
 import { renderDigDeeper } from "../digdeeper";
@@ -194,11 +197,20 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     player.stop();
 
     try {
-      const change = e
-        ? supabase.from("entries").update(values).eq("id", e.id)
-        : supabase.from("entries").insert({ release_id: releaseId, ...values });
-      const { error } = await change.select("id").single();
-      if (error) throw error;
+      if (status === "not_for_me") {
+        const receipt = await saveAlbumDecision(releaseId, e?.id ?? null, status, values.impressions);
+        showDecisionUndo("Marked Not for me", receipt, () => {
+          if (getCurrentPath() === "/crate") void renderCrate(container);
+          if (getCurrentPath() === "/on-deck") void renderOnDeck(container);
+          if (getCurrentPath() === `/record/${releaseId}`) void renderRecord(container, releaseId);
+        });
+      } else {
+        const change = e
+          ? supabase.from("entries").update(values).eq("id", e.id)
+          : supabase.from("entries").insert({ release_id: releaseId, ...values });
+        const { error } = await change.select("id").single();
+        if (error) throw error;
+      }
       if (!putOnDeck.isConnected) return;
 
       if (fromCrate) returnToCrate();

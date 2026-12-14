@@ -123,6 +123,35 @@ body {
   background: rgba(255, 255, 255, 0.12);
   color: var(--yellow);
 }
+.decision-notice {
+  position: fixed;
+  z-index: 110;
+  left: 50%;
+  bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  width: min(calc(100% - 1.5rem), 366px);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem 0.25rem 0.75rem;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--white);
+  font-size: 0.9rem;
+  box-shadow: 0 0.25rem 1rem #0003;
+}
+.decision-notice span { flex: 1; }
+.decision-notice button {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.decision-notice .decision-undo { color: var(--yellow); font-weight: 700; }
 .nav-btn[aria-current] .nav-label { font-weight: 700; }
 .nav-btn:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .nav-icon { font-size: 1.2rem; }
@@ -177,10 +206,39 @@ body {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
 }
-.crate-grid > .crate-card {
+.crate-grid > .crate-card, .crate-tile {
   align-self: start;
   overflow-wrap: anywhere;
 }
+.crate-tile { position: relative; min-width: 0; }
+.crate-tile > .crate-card { display: block; width: 100%; }
+.crate-dismiss {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.crate-dismiss span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--white);
+  box-shadow: 0 1px 5px #0004;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+.crate-dismiss:disabled { opacity: 0.6; cursor: default; }
+.crate-dismiss-error { margin-top: 0.25rem; font-size: 0.75rem; }
 .crate-card {
   background: none;
   border: none;
@@ -874,7 +932,7 @@ body {
 .badge.faded { background: rgba(20,17,15,0.1); }
 .badge.retired { background: rgba(20,17,15,0.05); color: rgba(20,17,15,0.4); }
 .badge.let-go { background: rgba(20,17,15,0.1); }
-.je-let-go { opacity: 0.5; }
+.je-let-go .je-cover { opacity: 0.5; }
 .wall-let-go { opacity: 0.4; filter: grayscale(0.5); }
 
 .stuck-summary {
@@ -910,6 +968,21 @@ body {
 }
 .stuck-month-cover { width: 32px; height: 32px; border-radius: 4px; object-fit: cover; }
 .je-note { font-size: 0.85rem; margin-top: 0.25rem; }
+.journal-search { width: 100%; margin-bottom: 0.75rem; }
+.je-deck-action {
+  display: block;
+  min-height: 44px;
+  margin-top: 0.25rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--cobalt);
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--cobalt);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
 .note-body { font-family: inherit; color: var(--cobalt); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .wall-grid {

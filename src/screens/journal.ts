@@ -7,6 +7,11 @@ import type { Pick, Track, Release, Note, Entry, Mention } from "../types";
 type View = "entries" | "wall";
 
 let currentView: View = "entries";
+let journalQuery = "";
+
+function searchText(value: string) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
 
 interface JournalItem {
   release: Release;
@@ -35,23 +40,17 @@ export async function renderJournal(container: HTMLElement) {
       </div>
     </header>
     <div class="view-toggle">
-      <button class="view-btn active" data-view="entries">Entries</button>
-      <button class="view-btn" data-view="wall">Wall</button>
+      <button class="view-btn${currentView === "entries" ? " active" : ""}" data-view="entries">Entries</button>
+      <button class="view-btn${currentView === "wall" ? " active" : ""}" data-view="wall">Wall</button>
     </div>
+    <input type="search" id="journal-search" class="crate-search journal-search"
+      aria-label="Search Journal" placeholder="Search artist, album, track or notes">
+    <p id="journal-action-status" role="status" hidden></p>
     <div id="journal-stuck-summary"></div>
     <div id="journal-content"></div>
   `;
 
   container.querySelector("#go-sources")!.addEventListener("click", () => navigate("/sources"));
-
-  container.querySelectorAll<HTMLButtonElement>(".view-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      container.querySelectorAll(".view-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      currentView = btn.dataset.view as View;
-      loadJournal(container);
-    });
-  });
 
   await loadJournal(container);
 }
@@ -59,16 +58,27 @@ export async function renderJournal(container: HTMLElement) {
 async function loadJournal(container: HTMLElement) {
   const content = container.querySelector("#journal-content")!;
   const summary = container.querySelector("#journal-stuck-summary")!;
+  const search = container.querySelector<HTMLInputElement>("#journal-search")!;
+  const actionStatus = container.querySelector<HTMLElement>("#journal-action-status")!;
+  search.value = journalQuery;
+  search.oninput = () => { journalQuery = search.value; };
   content.innerHTML = '<p class="loading">Loading...</p>';
 
-  // Kept tracks (via picks)
-  const { data: picks } = await supabase
-    .from("picks")
-    .select("*, track:tracks(*, release:releases(*, mentions(*)))")
-    .eq("status", "kept")
-    .order("kept_at", { ascending: false });
+  const [kept, letGo, onDeck] = await Promise.all([
+    supabase.from("picks").select("*, track:tracks(*, release:releases(*, mentions(*)))")
+      .eq("status", "kept").order("kept_at", { ascending: false }),
+    supabase.from("entries").select("*, release:releases(*)")
+      .eq("status", "let_go").order("decided_at", { ascending: false }),
+    supabase.from("entries").select("release_id").eq("status", "on_deck"),
+  ]);
+  if (!content.isConnected) return;
+  if (kept.error || letGo.error || onDeck.error) {
+    content.innerHTML = '<p class="error">Couldn’t load the Journal. Try again.</p>';
+    return;
+  }
+  const onDeckIds = new Set(onDeck.data.map(({ release_id }) => release_id));
 
-  const pickItems: JournalItem[] = (picks || [])
+  const pickItems: JournalItem[] = kept.data
     .filter((p: any) => p.track?.release)
     .map((p: any) => ({
       release: p.track.release as Release,
@@ -80,14 +90,7 @@ async function loadJournal(container: HTMLElement) {
       date: (p as Pick).kept_at || "",
     }));
 
-  // Let-go albums (entries with let_go, no picks)
-  const { data: letGoEntries } = await supabase
-    .from("entries")
-    .select("*, release:releases(*)")
-    .eq("status", "let_go")
-    .order("decided_at", { ascending: false });
-
-  const letGoItems: JournalItem[] = (letGoEntries || [])
+  const letGoItems: JournalItem[] = letGo.data
     .filter((e: any) => e.release)
     .map((e: any) => ({
       release: e.release as Release,
@@ -112,6 +115,7 @@ async function loadJournal(container: HTMLElement) {
         .in("release_id", releaseIds)
         .order("created_at", { ascending: false })
     : { data: [] };
+  if (!content.isConnected) return;
 
   const notesByRelease = new Map<string, Note[]>();
   for (const n of (notes || []) as Note[]) {
@@ -162,22 +166,68 @@ async function loadJournal(container: HTMLElement) {
     ${stuckPanel}
   `;
 
-  if (currentView === "wall") {
-    renderWall(content, items);
-  } else {
-    renderEntries(content, items, notesByRelease);
+  let returning = false;
+  const buttons = container.querySelectorAll<HTMLButtonElement>(".view-btn");
+
+  function renderSelection() {
+    const query = searchText(journalQuery.trim());
+    const matches = items.filter((item) => !query || [
+      item.release.artist, item.release.title, item.track?.title ?? "",
+      ...(notesByRelease.get(item.release.id) ?? []).map(({ body }) => body),
+    ].some((value) => searchText(value).includes(query)));
+
+    if (!matches.length) {
+      content.innerHTML = '<p class="empty">No Journal entries match your search.</p>';
+      return;
+    }
+    if (currentView === "wall") renderWall(content, matches);
+    else renderEntries(content, matches, notesByRelease, query, onDeckIds, returning, returnToDeck);
   }
+
+  async function returnToDeck(releaseId: string) {
+    if (returning || onDeckIds.has(releaseId)) return;
+    returning = true;
+    actionStatus.hidden = true;
+    renderSelection();
+    const { error } = await supabase.rpc("return_journal_album_to_deck", { target_release: releaseId });
+    if (!content.isConnected) return;
+    returning = false;
+    actionStatus.textContent = error ? "Couldn’t send the album back to On Deck. Try again." : "Added to the end of On Deck.";
+    actionStatus.classList.toggle("error", Boolean(error));
+    actionStatus.hidden = false;
+    if (error) renderSelection();
+    else await loadJournal(container);
+  }
+
+  search.oninput = () => {
+    journalQuery = search.value;
+    renderSelection();
+  };
+  buttons.forEach((button) => {
+    button.onclick = () => {
+      currentView = button.dataset.view as View;
+      buttons.forEach((item) => item.classList.toggle("active", item === button));
+      renderSelection();
+    };
+  });
+  renderSelection();
 }
 
 function renderEntries(
   content: Element,
   items: JournalItem[],
   notesByRelease: Map<string, Note[]>,
+  query: string,
+  onDeckIds: Set<string>,
+  returning: boolean,
+  returnToDeck: (releaseId: string) => void,
 ) {
   content.innerHTML = "";
+  const shownActions = new Set<string>();
 
   for (const item of items) {
     const notes = notesByRelease.get(item.release.id) || [];
+    const note = (query && notes.find(({ body }) => searchText(body).includes(query))) || notes[0];
     const dateStr = item.date
       ? new Date(item.date).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
       : "";
@@ -195,11 +245,31 @@ function renderEntries(
         <p class="je-track">${item.track ? item.track.title : item.release.title}</p>
         <p class="je-artist">${item.release.artist}</p>
         ${item.badge.label ? `<span class="badge ${item.badge.css}">${item.badge.label}</span>` : ""}
-        ${notes.length ? `<p class="je-note note-body">${escapeMarkup(notes[0].body)}</p>` : ""}
+        ${note ? `<p class="je-note note-body">${escapeMarkup(note.body)}</p>` : ""}
       </div>
     `;
 
-    appendReviewClippings(card.querySelector(".je-info")!, item.mentions);
+    const info = card.querySelector(".je-info")!;
+    appendReviewClippings(info, item.mentions);
+
+    const releaseId = item.release.id;
+    if (!shownActions.has(releaseId)) {
+      shownActions.add(releaseId);
+      if (onDeckIds.has(releaseId)) {
+        const badge = document.createElement("span");
+        badge.className = "badge on-deck";
+        badge.textContent = "On Deck";
+        info.append(badge);
+      } else {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "je-deck-action";
+        button.textContent = "Send back to On Deck";
+        button.disabled = returning;
+        button.addEventListener("click", () => returnToDeck(releaseId));
+        info.append(button);
+      }
+    }
 
     card.querySelector("[data-release-id]")!.addEventListener("click", () => {
       navigate(`/record/${item.release.id}`);

@@ -2,7 +2,8 @@ import { renderGenreTag } from "../genre-tag";
 import { escapeMarkup } from "../escape-markup";
 import { qobuzStickerLabel } from "../sources";
 import { supabase } from "../supabase";
-import { navigate } from "../router";
+import { getCurrentPath, navigate } from "../router";
+import { saveAlbumDecision, showDecisionUndo } from "../album-decisions";
 import { crateBucket } from "../crate-rules.mjs";
 import { isYearEndListMention } from "../year-end-card.mjs";
 import { isYearEndRoundup, renderRoundupCard, roundupAlbums, type Roundup } from "./roundup";
@@ -288,18 +289,19 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
     const card = document.createElement("button");
     card.className = "crate-card";
     card.dataset.entryId = entry.id;
-    card.addEventListener("click", () => {
+    function getPosition(): CratePosition {
       const cards = [...grid.querySelectorAll<HTMLButtonElement>(".crate-card[data-entry-id]")];
       const index = cards.indexOf(card);
-      openCrateRecord(r.id, {
+      return {
         entryId: entry.id,
         nextEntryId: cards[index + 1]?.dataset.entryId,
         index,
         offset: card.getBoundingClientRect().top,
         scrollTop: window.scrollY,
         search: filters.search,
-      });
-    });
+      };
+    }
+    card.addEventListener("click", () => openCrateRecord(r.id, getPosition()));
 
     const seenSources = new Set<string>();
     const stickers = releaseMentions
@@ -336,18 +338,59 @@ async function loadAlbums(container: HTMLElement, position?: CratePosition) {
       <p class="card-title">${r.title}</p>
     `;
 
-    grid.appendChild(card);
+    const tile = document.createElement("div");
+    tile.className = "crate-tile";
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "crate-dismiss";
+    dismiss.setAttribute("aria-label", `Dismiss ${r.title} from Crate`);
+    dismiss.title = "Not for me";
+    dismiss.innerHTML = '<span aria-hidden="true">×</span>';
+    const errorMessage = document.createElement("p");
+    errorMessage.className = "crate-dismiss-error";
+    errorMessage.setAttribute("role", "status");
+    errorMessage.hidden = true;
+
+    dismiss.addEventListener("click", async () => {
+      const currentPosition = getPosition();
+      dismiss.disabled = card.disabled = true;
+      errorMessage.hidden = true;
+      try {
+        const receipt = await saveAlbumDecision(r.id, entry.id, "not_for_me");
+        if (tile.isConnected) {
+          tile.remove();
+          if (!grid.children.length) grid.innerHTML = '<p class="empty">No records match these filters.</p>';
+          restoreCratePosition(grid, currentPosition);
+        } else if (getCurrentPath() === "/crate") {
+          void loadAlbums(container);
+        }
+        showDecisionUndo("Marked Not for me", receipt, () => {
+          if (getCurrentPath() === "/crate") {
+            void loadAlbums(container, currentPosition.search === filters.search ? currentPosition : undefined);
+          }
+        });
+      } catch {
+        errorMessage.textContent = "Couldn’t dismiss. Try again.";
+        errorMessage.hidden = false;
+        dismiss.disabled = card.disabled = false;
+      }
+    });
+
+    tile.append(card, dismiss, errorMessage);
+    grid.append(tile);
   }
 
-  if (position) {
-    const cards = [...grid.querySelectorAll<HTMLButtonElement>(".crate-card[data-entry-id]")];
-    const anchor = cards.find((card) => card.dataset.entryId === position.entryId)
-      ?? cards.find((card) => card.dataset.entryId === position.nextEntryId)
-      ?? cards[Math.min(position.index, cards.length - 1)];
-    window.scrollTo(0, anchor
-      ? window.scrollY + anchor.getBoundingClientRect().top - position.offset
-      : position.scrollTop);
-  }
+  if (position) restoreCratePosition(grid, position);
+}
+
+function restoreCratePosition(grid: HTMLElement, position: CratePosition) {
+  const cards = [...grid.querySelectorAll<HTMLButtonElement>(".crate-card[data-entry-id]")];
+  const anchor = cards.find((card) => card.dataset.entryId === position.entryId)
+    ?? cards.find((card) => card.dataset.entryId === position.nextEntryId)
+    ?? cards[Math.min(position.index, cards.length - 1)];
+  window.scrollTo(0, anchor
+    ? window.scrollY + anchor.getBoundingClientRect().top - position.offset
+    : position.scrollTop);
 }
 
 function renderFilterOptions(

@@ -1,5 +1,5 @@
 import { renderGenreTag } from "../genre-tag";
-import { deckListTrack, catalogSearchUrl } from "../deck-list-import";
+import { deckListTrack, catalogSearchUrl, qobuzAlbumOpenUrl } from "../deck-list-import";
 import { escapeMarkup } from "../escape-markup";
 import { renderFullTracklist } from "../full-tracklist";
 import { previewQueue, tracksToTry, uniqueAlbumTracks } from "../album-tracks";
@@ -107,6 +107,10 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
   for (const album of albums) {
     const r = album.release;
     const note = album.notes[0]?.body || "";
+    const qobuzAlbumUrl = qobuzAlbumOpenUrl(r.qobuz_url);
+    const qobuzUrl = qobuzAlbumUrl || catalogSearchUrl(r);
+    const qobuzLabel = qobuzAlbumUrl ? "Open album in Qobuz" : "Search Qobuz";
+    const hasPreviews = album.tracks.some((track) => track.deezer_track_id);
 
     const seenSources = new Set<string>();
     const stickers = album.mentions
@@ -157,8 +161,8 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
         </div>
       </div>
       ${note ? `<p class="da-note note-body">${escapeMarkup(note)}</p>` : ""}
-      ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="da-open-link">Open album in Qobuz</a>` : ""}
-      ${album.listedTrack?.notFound && !r.deezer_album_id ? `<p class="deck-catalog-status">Album not found · <a href="${catalogSearchUrl(r)}" target="_blank" rel="noopener">Search Qobuz</a></p>` : ""}
+      <a href="${escapeMarkup(qobuzUrl)}" target="_blank" rel="noopener" class="da-open-link">${qobuzLabel}</a>
+      ${hasPreviews ? "" : '<p class="deck-catalog-status">No in-app previews</p>'}
       <button class="da-view-link" data-view-release="${r.id}">View album details</button>
       ${trackButtons ? `<h3 class="deck-tracks-heading">Tracks to try</h3>
         <div class="da-tracks">${trackButtons}</div>

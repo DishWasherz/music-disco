@@ -14,5 +14,13 @@ export function listedTrackFirst(tracks: Track[], listedId?: string) {
 }
 
 export function catalogSearchUrl(release: Pick<Release, "artist" | "title">) {
-  return `https://www.qobuz.com/fr-fr/search?q=${encodeURIComponent(`${release.artist} ${release.title}`)}`;
+  const query = `${release.artist} ${release.title}`.replace(/\//g, " ").replace(/\s+/g, " ").trim();
+  return `https://www.qobuz.com/fr-fr/search?q=${encodeURIComponent(query)}`;
+}
+
+export function qobuzAlbumOpenUrl(catalogUrl: string | null) {
+  const albumId = catalogUrl?.trim().match(
+    /^https:\/\/(?:(?:www|open|play)\.)?qobuz\.com\/(?:[a-z]{2}-[a-z]{2}\/)?album\/(?:[^/?#]+\/)?([a-z0-9]+)\/?(?:[?#].*)?$/i
+  )?.[1];
+  return albumId ? `https://open.qobuz.com/album/${albumId}` : null;
 }

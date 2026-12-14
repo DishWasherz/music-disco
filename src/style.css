@@ -671,13 +671,14 @@ body {
 }
 .da-note { font-size: 0.9rem; margin-bottom: 0.5rem; }
 .da-open-link {
-  display: inline-block;
-  font-size: 0.8rem;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 0.9rem;
   color: var(--cobalt);
-  text-decoration: none;
   font-weight: 600;
-  margin-bottom: 0.5rem;
 }
+.da-open-link + .deck-catalog-status { margin-top: 0; }
 .da-tracks { display: flex; flex-direction: column; gap: 4px; margin-bottom: 0.5rem; }
 .deck-track-play {
   display: flex;

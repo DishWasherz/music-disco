@@ -19,7 +19,7 @@ import { auditCollectorData } from "./audit-collector-data.mjs";
 import {
   bandcampAlbumLinks, bandcampAlbumPage, latestStudioRelease, postUrls, publicUrl,
   qobuzAlbumCards, qobuzAlbumPage, reviewText, roughTradePicks, tinyDeskConcerts,
-  tsfAlbumCandidates, tsfEpisodes,
+  teleramaCover, tsfAlbumCandidates, tsfEpisodes,
 } from "./source-parsers.mjs";
 
 import { crateBucket, isMonthlyRoundupMention, monthlyRoundupTitle } from "../src/crate-rules.mjs";
@@ -1205,40 +1205,109 @@ async function backfillSummaries() {
   console.log(JSON.stringify({ summariesAdded: filled, reviewsWithoutAnAvailableSummary: unavailable }));
 }
 
+async function searchCoverCatalogue(identity, query) {
+  await sleep(200);
+  const data = await fetchJSON(`https://api.deezer.com/search/album?q=${encodeURIComponent(query)}&limit=20`);
+  if (data.error || !Array.isArray(data.data)) throw Error("Deezer album search unavailable");
+  const key = releaseKey(identity.artist, identity.title);
+  return data.data.find((item) => key && releaseKey(item.artist?.name || "", item.title || "") === key && deezerCover(item));
+}
+
+function deezerCover(album) {
+  for (const cover of [album?.cover_xl, album?.cover_big, album?.cover]) {
+    const url = publicUrl(cover, undefined, (host) =>
+      host === "dzcdn.net" || host.endsWith(".dzcdn.net") || host === "deezer.com" || host.endsWith(".deezer.com"));
+    if (url) return url.href;
+  }
+  return null;
+}
+
+async function coverFromReview(release) {
+  for (const mention of release.mentions || []) {
+    if (mention.source !== "telerama") continue;
+    const review = publicUrl(mention.url, undefined, (host) => host === "www.telerama.fr");
+    if (!review) continue;
+    const doc = await fetchHTML(review.href).catch(() => null);
+    const cover = doc && teleramaCover(doc, review.href, release);
+    if (cover) return cover;
+  }
+  return null;
+}
+
 async function backfillMissingCovers() {
   const releases = await readRows(supabase, "releases",
-    "id, artist, title, cover_url, qobuz_url, deezer_album_id, mentions(source)",
+    "id, artist, title, cover_url, qobuz_url, deezer_album_id, mentions(source, url)",
     (query) => query.or("cover_url.is.null,cover_url.eq."));
-  const inspected = await fetchJSON("https://api.deezer.com/album/893250182");
-  if (Number(inspected.id) !== 893250182) throw Error("Deezer album lookup unavailable; no covers changed");
+  const inspected = await fetchJSON("https://api.deezer.com/album/893250182").catch(() => null);
+  const deezerAvailable = Number(inspected?.id) === 893250182;
+  if (!deezerAvailable) console.warn("Deezer album lookup unavailable. Trying verified Télérama review covers.");
 
   const unresolvedBySource = {};
+  const coversByMethod = {};
   let filled = 0;
+  let teleramaCoversAdded = 0;
+  let deezerLookupFailures = 0;
   for (const release of releases) {
-    let identity = release;
-    if (release.qobuz_url) {
-      identity = await loadQobuzPage(release.qobuz_url).then(qobuzAlbumPage).catch(() => null);
+    const sources = new Set((release.mentions || []).map((mention) => mention.source));
+    const identity = release.qobuz_url
+      ? await loadQobuzPage(release.qobuz_url).then(qobuzAlbumPage).catch(() => null) || release
+      : release;
+
+    let album;
+    let method;
+    if (deezerAvailable) {
+      try {
+        const known = release.deezer_album_id ? await deezerAlbumDetails(release.deezer_album_id) : null;
+        const key = releaseKey(identity.artist, identity.title);
+        if (key && known && key === releaseKey(known.artist?.name || "", known.title || "") && deezerCover(known)) {
+          album = known;
+          method = "Deezer ID";
+        } else {
+          const queries = [
+            [`artist:"${identity.artist}" album:"${identity.title}"`, "Deezer quoted search"],
+            [`${identity.artist} ${identity.title}`, "Deezer broader search"],
+          ];
+          for (const [query, label] of queries) {
+            album = await searchCoverCatalogue(identity, query);
+            if (album) { method = label; break; }
+          }
+        }
+      } catch {
+        deezerLookupFailures++;
+      }
     }
 
-    const known = release.deezer_album_id ? await deezerAlbumDetails(release.deezer_album_id) : null;
-    const exactKnown = identity && known && releaseKey(identity.artist, identity.title) === releaseKey(known.artist?.name || "", known.title || "");
-    const album = identity ? (exactKnown ? known : await searchDeezer(identity.artist, identity.title, true)) : null;
-    const cover = album?.cover_xl || album?.cover_big || album?.cover;
-    if (!cover || !publicUrl(cover, undefined, (host) => host === "dzcdn.net" || host.endsWith(".dzcdn.net") || host === "deezer.com" || host.endsWith(".deezer.com"))) {
-      const sources = new Set((release.mentions || []).map((mention) => mention.source));
+    let cover = deezerCover(album);
+    if (!cover && sources.has("telerama")) {
+      cover = await coverFromReview(release);
+      if (cover) method = "Télérama album cover";
+    }
+    if (!cover) {
       if (!sources.size) sources.add("no source");
       for (const source of sources) unresolvedBySource[source] = (unresolvedBySource[source] || 0) + 1;
       continue;
     }
 
-    const { error, count } = await supabase.from("releases").update({
-      artist: identity.artist, title: identity.title, cover_url: cover, deezer_album_id: album.id,
-    }, { count: "exact" })
+    const values = { cover_url: cover };
+    if (album) {
+      values.deezer_album_id = album.id;
+      if (identity !== release) {
+        values.artist = identity.artist;
+        values.title = identity.title;
+      }
+    }
+    const { error, count } = await supabase.from("releases").update(values, { count: "exact" })
       .eq("id", release.id).or("cover_url.is.null,cover_url.eq.");
     if (error) throw error;
     filled += count;
+    if (sources.has("telerama")) teleramaCoversAdded += count;
+    coversByMethod[method] = (coversByMethod[method] || 0) + count;
+    if (count) console.log(JSON.stringify({ coverBackfilled: true, artist: release.artist, title: release.title, method, telerama: sources.has("telerama") }));
   }
-  console.log(JSON.stringify({ checked: releases.length, coversAdded: filled, unresolvedBySource }));
+  console.log(JSON.stringify({
+    checked: releases.length, coversAdded: filled, teleramaCoversAdded, coversByMethod,
+    deezerAvailable, deezerLookupFailures, unresolvedBySource,
+  }));
 }
 
 async function run() {

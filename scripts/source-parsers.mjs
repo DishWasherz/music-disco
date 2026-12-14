@@ -21,6 +21,24 @@ export function postUrls(doc, base, host, pathPattern) {
   }))];
 }
 
+export function teleramaCover(doc, reviewUrl, release) {
+  const identity = releaseKey(release.artist, release.title);
+  if (!identity) return null;
+  for (const sheet of doc.querySelectorAll(".sheet__info-content")) {
+    const details = new Map(sheet.querySelectorAll(".sheet__info-item").map((item) => [
+      item.querySelector(".sheet__info-item-label")?.text.trim(),
+      item.querySelector(".sheet__info-item-value")?.text.trim(),
+    ]));
+    const artist = details.get("Auteur");
+    const title = details.get("Titre");
+    if (!artist || !title || releaseKey(artist, title) !== identity) continue;
+    const image = sheet.querySelector("img.sheet__info-img--disc");
+    const url = publicUrl(image?.getAttribute("src"), reviewUrl, (host) => host === "focus.telerama.fr");
+    if (url && !/placeholder|default|no[-_]?image/i.test(url.pathname)) return url.href;
+  }
+  return null;
+}
+
 export function qobuzAlbumPage(doc) {
   if (!doc) return null;
   for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {

@@ -126,8 +126,8 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     ${renderGenreTag(r.genre)}
     ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="open-link">Open in Qobuz</a>` : ""}
     ${listedTrack?.notFound && !r.deezer_album_id ? `<p class="deck-catalog-status">Album not found · <a href="${catalogSearchUrl(r)}" target="_blank" rel="noopener">Search Qobuz</a></p>` : ""}
-    ${mentionsHTML}
     ${tracksHTML}
+    ${mentionsHTML}
 
     <section class="record-section">
       <h3>First impressions</h3>

@@ -1296,3 +1296,97 @@ button.sc-count { cursor: pointer; color: var(--cobalt); font-weight: 600; }
   margin: 0.5rem 0;
   font-size: 0.9rem;
 }
+
+/* Section paper colors from the design brief. */
+#app {
+  background: var(--paper, var(--cream));
+  color: var(--paper-ink, var(--ink));
+}
+#app:is([data-screen="crate"], [data-screen="record"], [data-screen="roundup"]) {
+  --paper: var(--cobalt);
+  --paper-ink: var(--cream);
+}
+#app[data-screen="on-deck"] { --paper: var(--tomato); }
+#app[data-screen="journal"] { --paper: var(--yellow); }
+#app[data-screen="add-reco"] { --paper: var(--pink); }
+
+#app[data-screen] .bottom-nav {
+  background: var(--paper, var(--cream));
+  color: var(--paper-ink, var(--ink));
+  border-top: 1px solid currentColor;
+}
+#app[data-screen] .nav-btn { color: inherit; }
+#app[data-screen] .nav-btn[aria-current] {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+:is(.crate-header, .ondeck-header, .reco-header) h1 { color: inherit; }
+
+#app:is([data-screen="crate"], [data-screen="record"], [data-screen="roundup"])
+  :is(.back-btn, .loading, .empty, .error) { color: var(--cream); }
+
+#app[data-screen="crate"] :is(.crate-card, .card-title, .roundup-count, .sources-link, .clear-filters-btn) {
+  color: var(--cream);
+}
+#app[data-screen="crate"] :is(.sources-link, .clear-filters-btn, .when-toggle) { border-color: var(--cream); }
+#app[data-screen="crate"] :is(.when-btn, .filter-toggle-btn, .sort-btn) {
+  color: var(--cream);
+  background: transparent;
+  border-color: var(--cream);
+}
+#app[data-screen="crate"] :is(.when-btn.active, .active-filter-tag) {
+  color: var(--ink);
+  background: var(--cream);
+}
+#app[data-screen="crate"] .filter-sheet { background: var(--cream); color: var(--ink); }
+#app[data-screen="crate"] .crate-search:focus { outline: 2px solid var(--cream); }
+#app[data-screen="crate"] .crate-dismiss-error { color: var(--cream); }
+
+#app[data-screen="record"] :is(.record-section h3, .open-link, .deck-catalog-status a, .dig-deeper-btn) {
+  color: var(--cream);
+}
+#app[data-screen="record"] :is(.track-item, .full-tracklist, .dig-deeper-btn) {
+  border-color: color-mix(in srgb, var(--cream) 65%, transparent);
+}
+#app[data-screen="record"] .track-play { border-color: currentColor; color: var(--cream); }
+#app[data-screen="record"] .track-item:has(.track-play.is-playing) { background: var(--cream); color: var(--ink); }
+#app[data-screen="record"] .track-play.is-playing { background: var(--ink); border-color: var(--ink); }
+#app[data-screen="record"] .cited-badge { background: var(--cream); }
+#app[data-screen="record"] :is(.mention, .saved-note, .note-input) { background: var(--cream); color: var(--ink); }
+#app[data-screen="record"] .tag { border-color: var(--cream); background: transparent; color: var(--cream); }
+#app[data-screen="record"] :is(.tag.active, .record-actions .on-deck) {
+  background: var(--yellow);
+  border-color: var(--yellow);
+  color: var(--ink);
+}
+#app[data-screen="record"] :is(.note-save-btn, .dig-paste-save, .play-all-btn) {
+  background: var(--cream);
+  color: var(--ink);
+}
+#app[data-screen="record"] .record-actions .not-for-me {
+  border: 1px solid var(--cream);
+  background: transparent;
+  color: var(--cream);
+}
+
+#app[data-screen="on-deck"] :is(.deck-album, .now-playing),
+#app[data-screen="journal"] :is(.journal-entry, .stuck-summary) {
+  background: var(--cream);
+  color: var(--ink);
+}
+#app[data-screen="on-deck"] :is(.play-all-btn, .da-keep, .deck-btn.keep),
+#app[data-screen="journal"] .stuck-month,
+#app[data-screen="add-reco"] .reco-tab.active {
+  background: var(--ink);
+  color: var(--cream);
+  border-color: var(--ink);
+}
+#app[data-screen="on-deck"] .np-progress { background: #e7decb; }
+#app[data-screen="on-deck"] > #screen > .error,
+#app[data-screen="on-deck"] :is(.empty, .loading) { color: var(--ink); }
+#app[data-screen="journal"] .journal-entry { border-radius: 8px; padding: 0.75rem; margin-bottom: 0.5rem; }
+#app[data-screen="journal"] .stuck-month h3 { color: var(--yellow); }
+#app[data-screen="add-reco"] :is(.reco-input, .reco-tab:not(.active)) { background: var(--cream); }
+#app[data-screen="add-reco"] .reco-input:focus { border-color: var(--ink); }
+#app[data-screen="add-reco"] :is(.reco-section label, .paste-hint, .error, .screenshot-pick-btn, .action-btn.on-deck) {
+  color: var(--ink);
+}

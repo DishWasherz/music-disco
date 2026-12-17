@@ -13,6 +13,7 @@ import type { Session } from "@supabase/supabase-js";
 const app = document.querySelector<HTMLDivElement>("#app")!;
 
 function renderLogin() {
+  delete app.dataset.screen;
   app.innerHTML = `
     <div class="login-screen">
       <h1>Discoveries</h1>
@@ -50,6 +51,7 @@ function renderLogin() {
 function updateNav() {
   const activeTab = getActiveTab();
   const currentPath = getCurrentPath();
+  app.dataset.screen = currentPath.split("/")[1];
   for (const button of app.querySelectorAll<HTMLButtonElement>(".nav-btn")) {
     if (button.dataset.route === activeTab) {
       button.setAttribute("aria-current", currentPath === activeTab ? "page" : "location");

@@ -31,25 +31,85 @@ interface RevisitItem {
 const REVISIT_DAYS = [3, 10, 30, 90, 180];
 const MAX_REVISITS_PER_DAY = 3;
 
+const deckFilters = { sort: "queue", search: "", genre: "", previewsOnly: false };
+const albumNames = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
+function visibleDeckAlbums(albums: DeckAlbum[]) {
+  const search = deckFilters.search.trim().toLowerCase();
+  const visible = albums.filter(({ release, tracks }) =>
+    (!search || `${release.artist} ${release.title}`.toLowerCase().includes(search)) &&
+    (!deckFilters.genre || release.genre === deckFilters.genre) &&
+    (!deckFilters.previewsOnly || tracks.some((track) => track.deezer_track_id))
+  );
+  switch (deckFilters.sort) {
+    case "artist":
+      return visible.sort((a, b) => albumNames.compare(a.release.artist, b.release.artist) ||
+        albumNames.compare(a.release.title, b.release.title));
+    case "title":
+      return visible.sort((a, b) => albumNames.compare(a.release.title, b.release.title));
+    case "newest":
+    case "oldest":
+      return visible.sort((a, b) => {
+        const first = Date.parse(a.entry.decided_at ?? "");
+        const second = Date.parse(b.entry.decided_at ?? "");
+        if (Number.isNaN(first) || Number.isNaN(second)) {
+          return Number(Number.isNaN(first)) - Number(Number.isNaN(second));
+        }
+        return deckFilters.sort === "newest" ? second - first : first - second;
+      });
+    default:
+      return visible;
+  }
+}
+
 export async function renderOnDeck(container: HTMLElement) {
   container.innerHTML = `
     <header class="screen-header ondeck-header">
       <h1>On Deck</h1>
     </header>
     <div id="now-playing"></div>
-    <button class="play-all-btn" id="play-all">Play all previews</button>
+    <fieldset id="deck-controls" class="deck-controls" aria-label="Sort and filter On Deck" hidden>
+      <input id="deck-search" class="crate-search" type="search" aria-label="Search On Deck"
+        placeholder="Search artist or album…">
+      <div class="deck-selects">
+        <label>Sort by
+          <select id="deck-sort">
+            <option value="queue">Queue order</option>
+            <option value="newest">Recently added</option>
+            <option value="oldest">Oldest added</option>
+            <option value="artist">Artist A–Z</option>
+            <option value="title">Album A–Z</option>
+          </select>
+        </label>
+        <label>Genre <select id="deck-genre"><option value="">All genres</option></select></label>
+      </div>
+      <div class="deck-filter-status">
+        <label><input id="deck-previews" type="checkbox"> Has previews</label>
+        <span id="deck-count" role="status"></span>
+      </div>
+    </fieldset>
+    <button class="play-all-btn" id="play-all" hidden>Play all previews</button>
     <p id="deck-reorder-error" role="status" class="error" hidden></p>
     <ul id="deck-list" class="deck-list"></ul>
+    <p id="deck-empty" class="empty" hidden></p>
     <div id="track-picker" hidden></div>
     <div id="revisits"></div>
   `;
 
-  const { data: entries } = await supabase
+  const list = container.querySelector<HTMLUListElement>("#deck-list")!;
+  const empty = container.querySelector<HTMLElement>("#deck-empty")!;
+  const { data: entries, error } = await supabase
     .from("entries")
     .select("*, release:releases(*)")
     .eq("status", "on_deck")
     .order("deck_position");
 
+  if (!list.isConnected) return;
+  if (error) {
+    empty.textContent = "Couldn’t load On Deck. Try again.";
+    empty.hidden = false;
+    return;
+  }
   const loaded = await Promise.all((entries || []).map(async (e) => {
     if (!e.release) return;
     const release = e.release as Release;
@@ -74,38 +134,71 @@ export async function renderOnDeck(container: HTMLElement) {
       listedTrack,
     } satisfies DeckAlbum;
   }));
+  if (!list.isConnected) return;
   const albums = loaded.filter((album) => album !== undefined);
-
-  updateDeckQueue(albums);
-
-  if (!albums.length) {
-    container.querySelector("#deck-list")!.innerHTML =
-      '<li class="empty">No albums on deck. Browse the crate to add some.</li>';
-    container.querySelector<HTMLButtonElement>("#play-all")!.style.display = "none";
-  } else {
-    container.querySelector("#play-all")!.addEventListener("click", () => {
-      void player.playQueue(0);
-    });
-    renderAlbumList(container, albums);
-  }
+  const controls = container.querySelector<HTMLFieldSetElement>("#deck-controls")!;
+  const search = controls.querySelector<HTMLInputElement>("#deck-search")!;
+  const sort = controls.querySelector<HTMLSelectElement>("#deck-sort")!;
+  const genre = controls.querySelector<HTMLSelectElement>("#deck-genre")!;
+  const previews = controls.querySelector<HTMLInputElement>("#deck-previews")!;
+  const count = controls.querySelector<HTMLElement>("#deck-count")!;
+  const playAll = container.querySelector<HTMLButtonElement>("#play-all")!;
+  const genres = [...new Set(albums.flatMap(({ release }) => release.genre ? [release.genre] : []))];
+  for (const name of genres.sort(albumNames.compare)) genre.add(new Option(name, name));
+  if (deckFilters.genre && !genres.includes(deckFilters.genre)) deckFilters.genre = "";
+  search.value = deckFilters.search;
+  sort.value = deckFilters.sort;
+  genre.value = deckFilters.genre;
+  previews.checked = deckFilters.previewsOnly;
 
   const updatePlayback = () => {
     renderNowPlaying(container, albums);
     updatePreviewButtons(container);
   };
   player.onChange(updatePlayback);
-  updatePlayback();
+
+  function applyView(preserveCurrent = true) {
+    const visible = visibleDeckAlbums(albums);
+    const visibleIds = new Set(visible.map(({ entry }) => entry.id));
+    for (const [id, card] of cards) card.hidden = !visibleIds.has(id);
+    for (const { entry } of visible) list.append(cards.get(entry.id)!);
+
+    controls.hidden = !albums.length;
+    list.classList.toggle("can-reorder", deckFilters.sort === "queue" && !search.value.trim() &&
+      !genre.value && !previews.checked);
+    count.textContent = visible.length === albums.length
+      ? `${albums.length} ${albums.length === 1 ? "album" : "albums"}`
+      : `${visible.length} of ${albums.length} albums`;
+    empty.hidden = visible.length > 0;
+    empty.textContent = albums.length
+      ? "No albums match these filters."
+      : "No albums on deck. Browse the crate to add some.";
+    const queue = visible.flatMap((album) => previewQueue(album.tracks));
+    playAll.hidden = !queue.length;
+    player.setQueue(queue, { preserveCurrent });
+    updatePlayback();
+  }
+
+  const cards = renderAlbumList(container, albums, (album) => {
+    cards.delete(album.entry.id);
+    applyView();
+  });
+  function updateFilters() {
+    Object.assign(deckFilters, { sort: sort.value, search: search.value, genre: genre.value, previewsOnly: previews.checked });
+    applyView();
+  }
+  search.addEventListener("input", updateFilters);
+  controls.addEventListener("change", updateFilters);
+  playAll.addEventListener("click", () => void player.playQueue(0));
+  setupDragReorder(list, albums, container.querySelector<HTMLElement>("#deck-reorder-error")!, controls, applyView);
+  applyView(false);
   await renderRevisits(container, albums.map(({ release }) => release.id));
-  updatePlayback();
+  if (list.isConnected) updatePlayback();
 }
 
-function updateDeckQueue(albums: DeckAlbum[]) {
-  player.setQueue(albums.flatMap((album) => previewQueue(album.tracks)));
-}
-
-function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
+function renderAlbumList(container: HTMLElement, albums: DeckAlbum[], onRemove: (album: DeckAlbum) => void) {
   const list = container.querySelector("#deck-list")!;
-  list.innerHTML = "";
+  const cards = new Map<string, HTMLLIElement>();
 
   for (const album of albums) {
     const r = album.release;
@@ -198,11 +291,7 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
         albums.splice(albums.indexOf(album), 1);
         player.stop();
         li.remove();
-        updateDeckQueue(albums);
-        if (!albums.length) {
-          list.innerHTML = '<li class="empty">No albums on deck. Browse the crate to add some.</li>';
-          container.querySelector<HTMLButtonElement>("#play-all")!.hidden = true;
-        }
+        onRemove(album);
       }
       showDecisionUndo(message, receipt, async () => {
         if (getCurrentPath() === "/journal") {
@@ -237,13 +326,16 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[]) {
     });
 
     list.appendChild(li);
+    cards.set(album.entry.id, li);
   }
 
-  // Touch drag-and-drop reordering
-  setupDragReorder(list, albums, container.querySelector<HTMLElement>("#deck-reorder-error")!);
+  return cards;
 }
 
-function setupDragReorder(list: Element, albums: DeckAlbum[], errorMessage: HTMLElement) {
+function setupDragReorder(
+  list: Element, albums: DeckAlbum[], errorMessage: HTMLElement,
+  controls: HTMLFieldSetElement, onReorder: () => void,
+) {
   let dragItem: HTMLElement | null = null;
   let dragOffsetY = 0;
   let placeholder: HTMLElement | null = null;
@@ -251,10 +343,11 @@ function setupDragReorder(list: Element, albums: DeckAlbum[], errorMessage: HTML
 
   list.querySelectorAll<HTMLElement>(".da-drag-handle").forEach((handle) => {
     handle.addEventListener("touchstart", (e) => {
-      if (saving || dragItem) return;
+      if (saving || dragItem || !list.classList.contains("can-reorder")) return;
       e.preventDefault();
       dragItem = handle.closest(".deck-album") as HTMLElement;
       if (!dragItem) return;
+      controls.disabled = true;
 
       const touch = e.touches[0];
       const rect = dragItem.getBoundingClientRect();
@@ -310,7 +403,11 @@ function setupDragReorder(list: Element, albums: DeckAlbum[], errorMessage: HTML
     placeholder = null;
   }
 
-  list.addEventListener("touchcancel", () => finishDrag(false));
+  list.addEventListener("touchcancel", () => {
+    if (!dragItem) return;
+    finishDrag(false);
+    controls.disabled = false;
+  });
   list.addEventListener("touchend", async () => {
     if (!dragItem || !placeholder) return;
     const before = [...list.querySelectorAll<HTMLElement>(".deck-album")];
@@ -318,7 +415,10 @@ function setupDragReorder(list: Element, albums: DeckAlbum[], errorMessage: HTML
 
     const after = [...list.querySelectorAll<HTMLElement>(".deck-album")];
     const orderedEntries = after.map((element) => element.dataset.entryId!);
-    if (before.every((card, index) => card === after[index])) return;
+    if (before.every((card, index) => card === after[index])) {
+      controls.disabled = false;
+      return;
+    }
 
     saving = true;
     errorMessage.hidden = true;
@@ -331,13 +431,14 @@ function setupDragReorder(list: Element, albums: DeckAlbum[], errorMessage: HTML
         return album ? [album] : [];
       });
       albums.splice(0, albums.length, ...ordered);
-      updateDeckQueue(albums);
+      if (list.isConnected) onReorder();
     } catch {
       before.filter((card) => card.parentNode === list).forEach((card) => list.append(card));
       errorMessage.textContent = "Couldn’t save On Deck order. Reload and try again.";
       errorMessage.hidden = false;
     } finally {
       saving = false;
+      controls.disabled = false;
     }
   });
 }

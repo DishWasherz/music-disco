@@ -128,14 +128,15 @@ export async function play(trackId: string, deezerTrackId: number, continueInQue
   }
 }
 
-export function setQueue(tracks: Preview[]) {
+export function setQueue(tracks: Preview[], { preserveCurrent = false } = {}) {
+  const activeTrackId = preserveCurrent && queueIndex >= 0 ? pendingTrackId ?? currentTrackId : null;
   const seen = new Set<number>();
   queue = tracks.filter(({ deezerTrackId }) => {
     if (seen.has(deezerTrackId)) return false;
     seen.add(deezerTrackId);
     return true;
   });
-  queueIndex = -1;
+  queueIndex = activeTrackId ? queue.findIndex(({ trackId }) => trackId === activeTrackId) : -1;
 }
 
 export async function playQueue(startIndex = 0, selected?: Preview) {

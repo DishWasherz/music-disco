@@ -20,7 +20,7 @@ html {
 }
 
 body {
-  background: var(--cream);
+  background: var(--paper, var(--cream));
   min-height: 100dvh;
   display: flex;
   justify-content: center;
@@ -621,6 +621,39 @@ body {
 .action-btn.on-deck { background: var(--tomato); color: var(--white); }
 
 /* ---- on deck screen ---- */
+.deck-controls { min-width: 0; border: 0; margin-bottom: 0.75rem; }
+.deck-controls input[type="search"] { width: 100%; }
+.deck-controls input[type="search"],
+.deck-selects select {
+  min-height: 44px;
+  background: var(--cream);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+}
+.deck-controls :is(input, select):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.deck-selects {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.deck-selects label { font-size: 0.75rem; font-weight: 600; }
+.deck-selects select {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.4rem 0.5rem;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.9rem;
+}
+.deck-filter-status { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.8rem; }
+.deck-filter-status label { display: flex; align-items: center; gap: 0.4rem; min-height: 44px; cursor: pointer; }
+.deck-filter-status input { accent-color: var(--ink); }
+#deck-list:not(.can-reorder) .da-drag-handle { display: none; }
 .play-all-btn {
   width: 100%;
   font-family: inherit;
@@ -1302,13 +1335,14 @@ button.sc-count { cursor: pointer; color: var(--cobalt); font-weight: 600; }
   background: var(--paper, var(--cream));
   color: var(--paper-ink, var(--ink));
 }
-#app:is([data-screen="crate"], [data-screen="record"], [data-screen="roundup"]) {
+:root:has(#app:is([data-screen="crate"], [data-screen="record"], [data-screen="roundup"])) {
   --paper: var(--cobalt);
   --paper-ink: var(--cream);
 }
-#app[data-screen="on-deck"] { --paper: var(--tomato); }
-#app[data-screen="journal"] { --paper: var(--yellow); }
-#app[data-screen="add-reco"] { --paper: var(--pink); }
+:root:has(#app[data-screen="on-deck"]) { --paper: var(--tomato); }
+:root:has(#app[data-screen="journal"]) { --paper: var(--yellow); }
+:root:has(#app[data-screen="add-reco"]) { --paper: var(--pink); }
+:root { background: var(--paper, var(--cream)); }
 
 #app[data-screen] .bottom-nav {
   background: var(--paper, var(--cream));

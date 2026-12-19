@@ -769,7 +769,43 @@ body {
   color: var(--cobalt);
   font-weight: 600;
 }
-.da-open-link + .deck-catalog-status { margin-top: 0; }
+.album-listening + .deck-catalog-status { margin-top: 0; }
+.album-listening {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.65rem;
+  margin-bottom: 0.5rem;
+}
+.album-listening :is(.open-link, .da-open-link) {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 0;
+  min-height: 44px;
+}
+.album-copy-button {
+  min-height: 44px;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: var(--cream);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.album-copy-status { font-size: 0.8rem; }
+.album-copy-status:empty { position: absolute; }
+.album-copy-value {
+  width: 100%;
+  padding: 0.5rem;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: var(--cream);
+  color: var(--ink);
+  font: inherit;
+}
 .da-tracks { display: flex; flex-direction: column; gap: 4px; margin-bottom: 0.5rem; }
 .deck-track-play {
   display: flex;

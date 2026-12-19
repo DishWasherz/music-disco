@@ -1,5 +1,6 @@
 import { renderGenreTag } from "../genre-tag";
 import { deckListTrack, catalogSearchUrl } from "../deck-list-import";
+import { addAlbumSearchCopy } from "../album-search-copy";
 import { escapeMarkup } from "../escape-markup";
 import { renderFullTracklist } from "../full-tracklist";
 import { previewQueue, tracksToTry, uniqueAlbumTracks } from "../album-tracks";
@@ -124,7 +125,9 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     <h2 class="record-artist">${escapeMarkup(r.artist)}</h2>
     <h1 class="record-title">${escapeMarkup(r.title)}</h1>
     ${renderGenreTag(r.genre)}
-    ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="open-link">Open in Qobuz</a>` : ""}
+    <div class="album-listening">
+      ${r.qobuz_url ? `<a href="${r.qobuz_url}" target="_blank" rel="noopener" class="open-link">Open in Qobuz</a>` : ""}
+    </div>
     ${listedTrack?.notFound && !r.deezer_album_id ? `<p class="deck-catalog-status">Album not found · <a href="${catalogSearchUrl(r)}" target="_blank" rel="noopener">Search Qobuz</a></p>` : ""}
     ${tracksHTML}
     ${mentionsHTML}
@@ -149,6 +152,7 @@ export async function renderRecord(container: HTMLElement, releaseId: string) {
     </div>
   `;
 
+  addAlbumSearchCopy(container.querySelector<HTMLElement>(".album-listening")!, r);
   const firstTrack = trackList.find((t) => t.is_first) || trackList[0];
   const isTinyDesk = mentionList.some((m) => m.source === "tiny_desk");
   const digMount = container.querySelector<HTMLDivElement>("#dig-deeper-mount")!;

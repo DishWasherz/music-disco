@@ -1,5 +1,6 @@
 import { renderGenreTag } from "../genre-tag";
 import { deckListTrack, catalogSearchUrl, qobuzAlbumOpenUrl } from "../deck-list-import";
+import { addAlbumSearchCopy } from "../album-search-copy";
 import { escapeMarkup } from "../escape-markup";
 import { qobuzStickerLabel } from "../sources";
 import { renderFullTracklist } from "../full-tracklist";
@@ -257,7 +258,9 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[], onRemove: 
         </div>
       </div>
       ${note ? `<p class="da-note note-body">${escapeMarkup(note)}</p>` : ""}
-      <a href="${escapeMarkup(qobuzUrl)}" target="_blank" rel="noopener" class="da-open-link">${qobuzLabel}</a>
+      <div class="album-listening">
+        <a href="${escapeMarkup(qobuzUrl)}" target="_blank" rel="noopener" class="da-open-link">${qobuzLabel}</a>
+      </div>
       ${hasPreviews ? "" : '<p class="deck-catalog-status">No in-app previews</p>'}
       <button class="da-view-link" data-view-release="${r.id}">View album details</button>
       ${trackButtons ? `<h3 class="deck-tracks-heading">Tracks to try</h3>
@@ -270,6 +273,7 @@ function renderAlbumList(container: HTMLElement, albums: DeckAlbum[], onRemove: 
       </div>
     `;
 
+    addAlbumSearchCopy(li.querySelector<HTMLElement>(".album-listening")!, r);
     appendReviewClippings(li.querySelector(".da-info")!, album.mentions);
 
     // Tap header or view link to open record page
